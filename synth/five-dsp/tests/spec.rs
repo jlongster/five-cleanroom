@@ -789,3 +789,69 @@ fn high_cutoff_full_resolution_cases() {
     }
     eprintln!("worst {worst:.2} dB");
 }
+
+// --- Self-oscillation at high cutoffs (filter.md "High cutoffs") ---
+
+/// Cutoff knob that, with key follow at note 60 (two octaves up), gives `nominal` Hz.
+fn knob_for(nominal: f32) -> f32 {
+    ((nominal / 4.0) / 6.9).ln() / 900f32.ln()
+}
+
+fn high_self_osc(nominal: f32) -> (f32, f32) {
+    let x = play(
+        |p| {
+            p.set(P::MixOscA, 0.0);
+            p.set(P::FilterRes, 1.0);
+            p.set(P::FilterKbd, 1.0);
+            p.set(P::FilterCutoff, knob_for(nominal));
+        },
+        60,
+        2.0,
+    );
+    let t = tail(&x, 1.0);
+    let r = rms(t);
+    (if r > 0.01 { freq(t) } else { 0.0 }, r)
+}
+
+#[test]
+#[ignore]
+fn debug_high_self_osc() {
+    for nominal in [6210.0f32, 8000.0, 9250.0, 10000.0, 11800.0, 13100.0, 15000.0, 18000.0, 25000.0] {
+        let (f, r) = high_self_osc(nominal);
+        println!("nominal {nominal}: {f:.0} Hz, rms {r:.3}");
+    }
+}
+#[test]
+fn self_oscillation_fades_above_9_khz() {
+    // filter.md "High cutoffs": nominal 9.25 kHz oscillates normally (0.74 RMS), 13.1 kHz only at
+    // 9.0 kHz and 0.51 RMS, 11.8 kHz (via the envelope) 0.54 RMS, 18 kHz and up silent.
+    let (f, r) = high_self_osc(9250.0);
+    close(f, 9250.0, 9250.0 * 0.015, "9.25 kHz frequency");
+    close(r, 0.74, 0.74 * 0.08, "9.25 kHz level");
+    let (_, r) = high_self_osc(11800.0);
+    close(r, 0.54, 0.54 * 0.1, "11.8 kHz level");
+    let (f, r) = high_self_osc(13100.0);
+    close(f, 9000.0, 9000.0 * 0.02, "13.1 kHz oscillates at 9 kHz");
+    close(r, 0.51, 0.51 * 0.1, "13.1 kHz level");
+    for nominal in [18000.0f32, 25000.0] {
+        let (_, r) = high_self_osc(nominal);
+        assert!(r < 0.01, "silent at {nominal} Hz: rms {r}");
+    }
+    // Through the envelope, as the spec measured: 11.8 kHz oscillates, 25 kHz is silent.
+    let env = |nominal: f32| {
+        let base = 6210.0f32;
+        let x = play(
+            |p| {
+                p.set(P::MixOscA, 0.0);
+                p.set(P::FilterRes, 1.0);
+                p.set(P::FilterCutoff, 1.0);
+                p.set(P::FilterEnvAmt, (nominal / base).log2() / five_dsp::curves::ENV_OCT_PER_UNIT / 10.0);
+            },
+            60,
+            2.0,
+        );
+        rms(tail(&x, 1.0))
+    };
+    close(env(11800.0), 0.54, 0.54 * 0.1, "11.8 kHz via the envelope");
+    assert!(env(25000.0) < 0.01, "25 kHz via the envelope is silent");
+}

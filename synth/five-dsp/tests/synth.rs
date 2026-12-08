@@ -2,15 +2,19 @@
 
 use five_dsp::{Event, P, Params, Synth};
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Counting;
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
-static COUNTING: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    // Per thread, so other tests running alongside don't count.
+    static COUNTING: Cell<bool> = const { Cell::new(false) };
+}
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        if COUNTING.load(Ordering::Relaxed) {
+        if COUNTING.with(|c| c.get()) {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
         }
         unsafe { System.alloc(l) }
@@ -114,7 +118,7 @@ fn rendering_never_allocates() {
     });
     let mut buf = vec![0.0f32; 512];
     let mut st = vec![0.0f32; 1024];
-    COUNTING.store(true, Ordering::Relaxed);
+    COUNTING.with(|c| c.set(true));
     for i in 0..200u32 {
         if i % 10 == 0 {
             s.event(Event::NoteOn { note: 40 + (i % 30) as u8, vel: 90 });
@@ -126,7 +130,7 @@ fn rendering_never_allocates() {
         s.render(&mut buf);
         s.render_interleaved(&mut st, 2);
     }
-    COUNTING.store(false, Ordering::Relaxed);
+    COUNTING.with(|c| c.set(false));
     assert_eq!(ALLOCS.load(Ordering::Relaxed), 0);
 }
 

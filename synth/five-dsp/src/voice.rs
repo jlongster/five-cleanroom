@@ -239,11 +239,22 @@ impl Voice {
                 cut += w * c::WMOD_FILTER_OCT;
             }
             let fc = cut.clamp(1.0, 16.0).exp2();
-            let sh = c::filter_shape(fc);
-            let y = if self_osc {
-                self.filt.set_tuned(fc, sh.t, k_lin * sh.k_mul, sat, c.os_sr);
+            let fade = if self_osc { c::lerp_table(c::SELF_OSC_FADE, fc) } else { 0.0 };
+            let y = if fade > 0.0 {
+                // Above about 9 kHz the oscillation stays near 9 kHz and fades out by 18 kHz.
+                let f_osc = if fc > 9250.0 { c::lerp_table(c::SELF_OSC_FREQ, fc) } else { fc };
+                let sh = c::filter_shape(f_osc);
+                let s = sat * fade * c::self_osc_path_comp(f_osc);
+                self.filt.set_tuned(f_osc, sh.t, k_lin * sh.k_mul, s, c.os_sr);
+                self.filt.process(mix)
+            } else if self_osc {
+                // Too high to oscillate: a resonant filter just below the threshold.
+                let sh = c::filter_shape(fc);
+                let k = c::resonance_k(c::SELF_OSC_DISPLAY) * sh.k_mul * c::lerp_table(c::FEEDBACK_K_MUL, fc);
+                self.filt.set_tuned(fc, sh.t, k, 0.0, c.os_sr);
                 self.filt.process(mix)
             } else {
+                let sh = c::filter_shape(fc);
                 let k = k_lin * sh.k_mul * c::lerp_table(c::FEEDBACK_K_MUL, fc);
                 self.filt.set_tuned(fc, sh.t, k, 0.0, c.os_sr);
                 self.filt.process(mix)

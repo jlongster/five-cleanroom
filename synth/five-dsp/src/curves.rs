@@ -169,6 +169,20 @@ pub const SELF_OSC_RMS: &[(f32, f32)] = &[
     (9.6, 0.695),
     (10.0, 0.740),
 ];
+/// Self-oscillation can't follow the cutoff past about 9 kHz (filter.md "High cutoffs"): key-tracked
+/// to a nominal 9.25 kHz it oscillates normally (0.74 RMS), at a nominal 13.1 kHz only at 9.0 kHz
+/// and 0.51 RMS, through the envelope at a nominal 11.8 kHz at 0.54 RMS, and from 18 kHz it is
+/// silent. The frequency it oscillates at, against the nominal cutoff:
+pub const SELF_OSC_FREQ: &[(f32, f32)] = &[(0.0, 0.0), (9250.0, 9250.0), (13100.0, 9000.0), (100000.0, 9000.0)];
+/// ...and its level relative to the normal self-oscillation level.
+pub const SELF_OSC_FADE: &[(f32, f32)] = &[(9250.0, 1.0), (11800.0, 0.73), (13100.0, 0.69), (18000.0, 0.0)];
+/// The output's fixed top-end roll-off is part of those measured levels at every cutoff, so above
+/// 6.2 kHz the oscillator is made that much stronger to land on them.
+pub fn self_osc_path_comp(f: f32) -> f32 {
+    let f = f.max(6210.0);
+    ((1.0 + (f / PATH_LPF_HZ).powi(2)) / (1.0 + (6210.0 / PATH_LPF_HZ).powi(2))).sqrt()
+}
+
 /// Octaves of cutoff per env-amount display unit at full envelope.
 pub const ENV_OCT_PER_UNIT: f32 = 1.1135;
 /// Key follow reference note (cutoff = knob Hz at this note).
