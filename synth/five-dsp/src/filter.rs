@@ -5,6 +5,10 @@
 //! compensation: DC gain 1/(1+k)). For self-oscillation the feedback gain sits a little above
 //! 4 and a soft saturator in the feedback path sets the amplitude, so the oscillation is a near
 //! sine whose level the caller chooses.
+//!
+//! The feedback can be delayed by a fraction of a sample or more (`set_delay`): the reference's
+//! high-cutoff response is that of a ladder whose feedback lags by about 9 µs (spec/filter.md,
+//! fitted in `curves::filter_shape`).
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Ladder {
@@ -13,6 +17,9 @@ pub struct Ladder {
     k: f32,
     /// Feedback saturator scale; 0 = linear.
     sat: f32,
+    /// Feedback delay in samples (0 = the ideal zero-delay loop), and the last outputs.
+    delay: f32,
+    hist: [f32; 3],
 }
 
 /// Cheap tanh, exact enough for a saturator (Padé 3/2, clamped).
@@ -30,6 +37,43 @@ pub const ASYM: f32 = 0.03;
 impl Ladder {
     pub fn reset(&mut self) {
         self.s = [0.0; 4];
+        self.hist = [0.0; 3];
+    }
+
+    /// Delays the feedback by `samples` (0 … 3, linear interpolation). Part of a sample is
+    /// solved implicitly with the loop.
+    #[inline]
+    pub fn set_delay(&mut self, samples: f32) {
+        self.delay = samples.clamp(0.0, 3.0);
+    }
+
+    /// Sets the stages so the digital loop (with its feedback delay) turns through 180° at
+    /// `fc`, as the analog design with stage ratio `1/t` does, and scales `k` for the
+    /// interpolated delay's small loss there, so the loop's threshold stays where it is.
+    #[inline]
+    pub fn set_tuned(&mut self, fc: f32, t: f32, k: f32, sat: f32, sr: f32) {
+        let fc = fc.clamp(5.0, sr * 0.45);
+        let w = std::f32::consts::PI * fc / sr;
+        self.g = (w.tan() / t.max(1e-3)).min(20.0);
+        let d = self.delay.fract();
+        let (s, c) = (2.0 * w).sin_cos();
+        let interp = (((1.0 - d) + d * c).powi(2) + (d * s).powi(2)).sqrt();
+        self.k = k.max(0.0) / interp.max(0.5);
+        self.sat = sat.max(0.0);
+    }
+
+    /// The delayed output as `a·y_now + c`.
+    #[inline]
+    fn delayed(&self) -> (f32, f32) {
+        let d = self.delay;
+        let [y1, y2, y3] = self.hist;
+        if d < 1.0 {
+            (1.0 - d, d * y1)
+        } else if d < 2.0 {
+            (0.0, (2.0 - d) * y1 + (d - 1.0) * y2)
+        } else {
+            (0.0, (3.0 - d) * y2 + (d - 2.0) * y3)
+        }
     }
 
     /// Sets every stage to `a`, so a self-oscillating filter starts at once.
@@ -56,14 +100,17 @@ impl Ladder {
         let g4 = g2 * g2;
         // y4 = G^4 u + S, with S the states' contribution through the remaining stages.
         let sig = gg * gg * gg * b * s1 + g2 * b * s2 + gg * b * s3 + b * s4;
+        let (a, c) = self.delayed();
         let u = if self.sat > 0.0 {
             // Feedback through the saturator, evaluated at the linear estimate.
-            let y4 = (g4 * x + sig) / (1.0 + 4.0 * g4);
+            let kl = self.k.min(4.0);
+            let y4 = (g4 * (x - kl * c) + sig) / (1.0 + kl * a * g4);
             let s = self.sat;
-            x - self.k * s * (((y4 / s) + ASYM).tanh() - ASYM.tanh())
+            let yd = a * y4 + c;
+            x - self.k * s * (((yd / s) + ASYM).tanh() - ASYM.tanh())
         } else {
-            let y4 = (g4 * x + sig) / (1.0 + self.k * g4);
-            x - self.k * y4
+            let y4 = (g4 * (x - self.k * c) + sig) / (1.0 + self.k * a * g4);
+            x - self.k * (a * y4 + c)
         };
         let mut v = u;
         for s in self.s.iter_mut() {
@@ -72,6 +119,7 @@ impl Ladder {
             *s = y + w;
             v = y;
         }
+        self.hist = [v, self.hist[0], self.hist[1]];
         v
     }
 }

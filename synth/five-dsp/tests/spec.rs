@@ -598,10 +598,9 @@ fn high_cutoff_response_with_resonance_matches_the_grid() {
         .collect();
     let col = |name: &str| head.iter().position(|h| *h == name).unwrap();
     let (ck, rk, ph, pd) = (col("cutoff_knob"), col("res_knob"), col("peak_hz"), col("peak_db"));
-    // The best the analog two-part model (resonant ladder + broad 4-pole) can do on these points,
-    // peak included, per row; Five's digital version must come within 0.4 dB of it.
-    let best =
-        [0.31f32, 1.50, 2.01, 2.14, 2.23, 2.36, 0.39, 1.14, 1.62, 1.87, 1.95, 2.03, 0.50, 0.89, 0.91, 1.19, 1.34, 1.60];
+    // Before the delayed-feedback model, one ladder (and then the two-part model) left
+    // 1.4 … 3.8 dB here at knob 1.0 with resonance; the measurement's own noise is ±0.5 dB.
+    let best = [1.1f32; 18];
     let mut band = Vec::new();
     for (line, fit) in lines.zip(best) {
         let r: Vec<&str> = line.split(',').collect();
@@ -626,16 +625,16 @@ fn high_cutoff_response_with_resonance_matches_the_grid() {
             n += 1.0;
         }
         let rms = (err / n).sqrt();
-        eprintln!("knob {knob} res {res}: rms {rms:.2} dB with the peak, {rms_points:.2} without (model limit {fit})");
-        assert!(rms <= fit + 0.4, "knob {knob} res {res}: rms error {rms} dB");
+        eprintln!("knob {knob} res {res}: rms {rms:.2} dB with the peak, {rms_points:.2} without");
+        assert!(rms <= fit, "knob {knob} res {res}: rms error {rms} dB");
         if knob == 1.0 && res >= 0.3 {
             band.push(rms);
         }
     }
     // The band a single ladder couldn't match (knob 1.0, resonance 3 … 6.8): was 1.6 … 3.8 dB.
-    assert!(band.iter().all(|&r| r < 2.6), "knob 1.0 band: {band:?}");
+    assert!(band.iter().all(|&r| r < 1.0), "knob 1.0 band: {band:?}");
     let mean = band.iter().sum::<f32>() / band.len() as f32;
-    assert!(mean < 2.2, "knob 1.0 band mean {mean}");
+    assert!(mean < 0.9, "knob 1.0 band mean {mean}");
 }
 
 // --- Q8: Osc B as a Poly-Mod source ---
@@ -713,4 +712,80 @@ fn unison_return_retriggers_and_glides_unless_legato() {
             assert!(p > 48.5, "Legato off: the return glides ({p})");
         }
     }
+}
+
+// --- Q9: full-resolution high-cutoff responses (data/filter_hicut_fullres.csv) ---
+
+const FULLRES: &str = include_str!("../../../spec/data/filter_hicut_fullres.csv");
+
+#[test]
+fn high_cutoff_full_resolution_cases() {
+    let render_noise = |set: &dyn Fn(&mut Params), note: u8| {
+        let x = play(
+            |p| {
+                p.set(P::MixOscA, 0.0);
+                p.set(P::MixNoise, 1.0);
+                set(p);
+            },
+            note,
+            3.0,
+        );
+        x[(0.5 * SR) as usize..].to_vec()
+    };
+    let open = render_noise(
+        &|p| {
+            p.set(P::FilterCutoff, 1.0);
+            p.set(P::FilterKbd, 1.0);
+        },
+        127,
+    );
+    let mut lines = FULLRES.lines();
+    let names: Vec<&str> = lines.next().unwrap().split(',').skip(1).collect();
+    let rows: Vec<Vec<f32>> = lines.map(|l| l.split(',').map(|v| v.parse().unwrap_or(f32::NAN)).collect()).collect();
+    let mut worst = 0.0f32;
+    for (ci, name) in names.iter().enumerate() {
+        // Which setting: knobK_resR, kf_resR (0.796 + key follow at note 60), knob0.8_kf_resR
+        // (0.8 + key follow), env_resR (0.796 + 2 octaves of envelope); _ref rows repeat knob 1.0.
+        let res: f32 = name.split("_res").nth(1).unwrap().trim_end_matches("_ref").parse().unwrap();
+        let (knob, kf, env) = if let Some(k) =
+            name.strip_prefix("knob").and_then(|n| n.split('_').next()).filter(|_| !name.contains("_kf"))
+        {
+            (k.parse::<f32>().unwrap(), false, false)
+        } else if name.starts_with("knob0.8_kf") {
+            (0.8, true, false)
+        } else if name.starts_with("kf") {
+            (0.796, true, false)
+        } else {
+            (0.796, false, true)
+        };
+        let x = render_noise(
+            &|p| {
+                p.set(P::FilterCutoff, knob);
+                p.set(P::FilterRes, res / 10.0);
+                p.set(P::FilterKbd, if kf { 1.0 } else { 0.0 });
+                if env {
+                    p.set(P::FilterEnvAmt, 2.0 / five_dsp::curves::ENV_OCT_PER_UNIT / 10.0);
+                }
+            },
+            if kf { 60 } else { 36 },
+        );
+        // 24 points per octave from 500 Hz to 15 kHz, skipping the measurement floor.
+        let (mut err, mut n) = (0.0f32, 0);
+        let mut next = 500.0f32;
+        for r in &rows {
+            let (f, want) = (r[0], r[ci + 1]);
+            if f < next || f > 15000.0 || !(want > -60.0) {
+                continue;
+            }
+            next = f * 2f32.powf(1.0 / 24.0);
+            let got = 10.0 * (band_power(&x, f) / band_power(&open, f)).log10() as f32;
+            err += (got - want).powi(2);
+            n += 1;
+        }
+        let rms = (err / n as f32).sqrt();
+        eprintln!("{name}: rms {rms:.2} dB over {n} points");
+        worst = worst.max(rms);
+        assert!(rms < 1.0, "{name}: rms error {rms} dB");
+    }
+    eprintln!("worst {worst:.2} dB");
 }

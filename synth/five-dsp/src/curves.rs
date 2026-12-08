@@ -173,85 +173,33 @@ pub const SELF_OSC_RMS: &[(f32, f32)] = &[
 pub const ENV_OCT_PER_UNIT: f32 = 1.1135;
 /// Key follow reference note (cutoff = knob Hz at this note).
 pub const TRACK_REF_NOTE: f32 = 36.0;
-/// Below self-oscillation the response is an ideal 4-pole at a cutoff a little above the
-/// nominal one, more so at high cutoffs: fitted fc / nominal (fit of data/filter_response_res0.csv,
-/// and above 6.2 kHz the spec's pushed-cutoff fits rescaled to the same model).
-pub const FC_WARP: &[(f32, f32)] = &[
-    (200.0, 1.0),
-    (409.0, 1.015),
-    (807.0, 1.03),
-    (1593.0, 1.04),
-    (2238.0, 1.05),
-    (3145.0, 1.076),
-    (4420.0, 1.123),
-    (5239.0, 1.16),
-    (6210.0, 1.197),
-    (8000.0, 1.28),
-    (10000.0, 1.38),
-    (12000.0, 1.5),
-    (16000.0, 1.79),
-    (40000.0, 1.79),
-];
-/// With resonance at high cutoffs (data/filter_high_cutoff_resonance.csv) the reference keeps its
-/// resonant peak near the nominal cutoff but its skirts and passband stay broad, which one ladder
-/// can't do. Five uses two parts in parallel: the resonant ladder near the nominal cutoff, plus a
-/// broad, nearly unresonant 4-pole at a much higher cutoff mixed in at `HIGH_BROAD_MIX`. Fitted per
-/// row of the grid (nominal cutoff) and column (resonance display), peak included.
-pub const HIGH_FC_HZ: [f32; 4] = [1500.0, 3145.3, 4419.6, 6210.0];
-pub const HIGH_RES_DISPLAY: [f32; 6] = [0.0, 3.0, 5.0, 6.0, 6.5, 6.8];
-/// The fraction of the resonance-0 widening (`FC_WARP`) the resonant part keeps.
-pub const HIGH_WARP_LEFT: [[f32; 6]; 4] = [
-    [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-    [1.0, 0.947, 0.395, -0.013, -0.145, -0.171],
-    [1.0, 0.496, 0.081, 0.081, 0.016, 0.016],
-    [1.0, 0.365, 0.05, 0.01, -0.03, -0.055],
-];
-/// The resonant part's feedback over the low-cutoff k.
-pub const HIGH_K_SCALE: [[f32; 6]; 4] = [
-    [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-    [1.0, 1.0, 1.042, 1.010, 0.973, 0.980],
-    [1.0, 1.065, 1.056, 0.998, 0.964, 0.955],
-    [1.0, 1.052, 1.051, 1.013, 0.970, 0.969],
-];
-/// How much of the broad part is mixed in.
-pub const HIGH_BROAD_MIX: [[f32; 6]; 4] = [
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    [0.0, 0.05, 0.069, 0.103, 0.117, 0.102],
-    [0.0, 0.110, 0.117, 0.096, 0.098, 0.096],
-    [0.0, 0.174, 0.202, 0.198, 0.201, 0.205],
-];
-/// The broad part's cutoff over the nominal cutoff, and its residual feedback.
-pub const HIGH_BROAD_RATIO: &[(f32, f32)] = &[(1500.0, 1.3), (3145.3, 1.48), (4419.6, 1.66), (6210.0, 1.75)];
-pub const HIGH_BROAD_K: f32 = 0.05;
+/// The reference's high-cutoff response (spec/filter.md "High cutoffs", data/filter_hicut_fullres.csv,
+/// data/filter_high_cutoff_resonance.csv) fits a ladder whose feedback lags by `FEEDBACK_DELAY_S`,
+/// with its stage cutoff raised so the loop still oscillates at the nominal cutoff, and the
+/// feedback scaled to that loop's threshold (0.57 dB rms over every Q6/Q9 case). The lag is
+/// negligible at low cutoffs, where this is the ideal ladder.
+pub const FEEDBACK_DELAY_S: f32 = 8.93e-6;
+/// The fitted feedback scale against the nominal cutoff (1 where the k table was measured).
+pub const FEEDBACK_K_MUL: &[(f32, f32)] =
+    &[(500.0, 1.0), (1593.1, 0.975), (2238.5, 0.97), (3145.3, 0.96), (4419.6, 0.955), (6210.0, 0.945)];
 
-fn grid(t: &[[f32; 6]; 4], res: f32, fc: f32) -> f32 {
-    let row = |r: &[f32; 6]| lerp_table(&std::array::from_fn::<(f32, f32), 6, _>(|i| (HIGH_RES_DISPLAY[i], r[i])), res);
-    let pts: [(f32, f32); 4] = std::array::from_fn(|i| (HIGH_FC_HZ[i], row(&t[i])));
-    lerp_table(&pts, fc)
-}
-
-/// The filter's shape at resonance display `res` and nominal cutoff `fc` (below self-oscillation).
+/// The filter's shape at nominal cutoff `fc`: stage cutoff (Hz) and the feedback multiplier
+/// that keeps the loop's self-oscillation threshold at k = 4.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FilterShape {
-    /// Resonant part: cutoff ratio and feedback scale.
-    pub ratio: f32,
-    pub k_scale: f32,
-    /// Broad part: mix and cutoff ratio.
-    pub broad_mix: f32,
-    pub broad_ratio: f32,
+    pub stage_hz: f32,
+    /// tan(π/4 − π·fc·T/2): the nominal cutoff over the stage cutoff.
+    pub t: f32,
+    pub k_mul: f32,
 }
 
-pub fn filter_shape(res: f32, fc: f32) -> FilterShape {
-    let warp = lerp_table(FC_WARP, fc);
-    if fc <= HIGH_FC_HZ[0] {
-        return FilterShape { ratio: warp, k_scale: 1.0, broad_mix: 0.0, broad_ratio: 1.0 };
-    }
-    FilterShape {
-        ratio: 1.0 + (warp - 1.0) * grid(&HIGH_WARP_LEFT, res, fc),
-        k_scale: grid(&HIGH_K_SCALE, res, fc),
-        broad_mix: grid(&HIGH_BROAD_MIX, res, fc),
-        broad_ratio: lerp_table(HIGH_BROAD_RATIO, fc),
-    }
+pub fn filter_shape(fc: f32) -> FilterShape {
+    // 4·atan(fc / stage) + 2π·fc·T = π  ⇒  stage = fc / tan(π/4 − π·fc·T/2).
+    let half = (std::f32::consts::PI * fc * FEEDBACK_DELAY_S * 0.5).min(0.7);
+    let t = (std::f32::consts::FRAC_PI_4 - half).tan();
+    let inv_r2 = t * t;
+    let threshold = (1.0 + inv_r2) * (1.0 + inv_r2);
+    FilterShape { stage_hz: fc / t, t, k_mul: threshold / 4.0 }
 }
 
 // --- Envelopes (spec/envelopes.md) ---

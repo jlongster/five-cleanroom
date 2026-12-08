@@ -71,8 +71,6 @@ pub struct Voice {
     osc_b: Osc,
     osc_b_mod: Osc,
     filt: Ladder,
-    /// The broad part of the filter at high cutoffs (see `curves::filter_shape`).
-    broad: Ladder,
     pub fenv: Env,
     pub aenv: Env,
     ob_mod_last: f32,
@@ -131,7 +129,6 @@ impl Voice {
         self.fenv.kill();
         self.aenv.kill();
         self.filt.reset();
-        self.broad.reset();
     }
 
     /// Per-block setup: envelope times with this voice's spread, and pitch offsets.
@@ -163,6 +160,7 @@ impl Voice {
         let i = self.index % c::VOICES;
         let inv_sr = 1.0 / c.os_sr;
         let mod_scale = 1.0 + c::DISP_MOD[i] * c.disp[5];
+        self.filt.set_delay(c::FEEDBACK_DELAY_S * c.os_sr);
         let level = 1.0 + c::DISP_LEVEL[i] * c.disp[6];
         let pw_off = -c::DISP_PW_HIGH[i] * c.disp[1];
         let cut_base = c.cutoff_oct + c::DISP_CUTOFF_CENTS[i] * c.disp[2] / 1200.0;
@@ -241,21 +239,14 @@ impl Voice {
                 cut += w * c::WMOD_FILTER_OCT;
             }
             let fc = cut.clamp(1.0, 16.0).exp2();
+            let sh = c::filter_shape(fc);
             let y = if self_osc {
-                // Self-oscillation sits at the nominal cutoff.
-                self.filt.set(fc, k_lin, sat, c.os_sr);
+                self.filt.set_tuned(fc, sh.t, k_lin * sh.k_mul, sat, c.os_sr);
                 self.filt.process(mix)
             } else {
-                let sh = c::filter_shape(res, fc);
-                self.filt.set(fc * sh.ratio, k_lin * sh.k_scale, 0.0, c.os_sr);
-                let main = self.filt.process(mix);
-                if sh.broad_mix > 0.0 {
-                    self.broad.set(fc * sh.broad_ratio, c::HIGH_BROAD_K, 0.0, c.os_sr);
-                    let broad = self.broad.process(mix);
-                    main + (broad - main) * sh.broad_mix
-                } else {
-                    main
-                }
+                let k = k_lin * sh.k_mul * c::lerp_table(c::FEEDBACK_K_MUL, fc);
+                self.filt.set_tuned(fc, sh.t, k, 0.0, c.os_sr);
+                self.filt.process(mix)
             };
             out[n] += y * ae * level;
         }
