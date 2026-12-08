@@ -71,7 +71,19 @@ Measured depths per amount unit (display unit, 0…10):
 | Osc B → Osc A PW | **±0.058** high fraction × B | amount 5, triangle: 0.20 … 0.79 |
 | Osc B → cutoff | **−0.224 … +0.250 octaves** × B | amount 2: ±0.47, 5: −1.36…+1.47, 10: −2.24…+2.50 octaves |
 
-Here B is the Osc B waveform scaled to ±1 (triangle peak = ±1). At audio rate, Osc B → Osc A pitch is exponential FM: with Osc B saw at the same pitch, Osc A's average frequency rises with the amount (C3, amount 4: Osc A cycles span 158–173 Hz instead of 130.9 Hz). Osc B → pitch with Osc B saw or pulse was not mapped as carefully as the triangle; assume the same ±0.70 st per unit for a ±1 waveform (uncertain ±20 %).
+**Osc B as a source: scale and polarity of each waveform.** Measured with Osc B in Lo-Freq mode (keyboard off, 2.9 Hz) → Osc A pitch, amounts 2 and 5 (1st–99th percentile of Osc A's pitch, in semitones):
+
+| Osc B waveform | amount 2 | amount 5 | per unit | shape |
+|---|---|---|---|---|
+| triangle | −1.41 … +1.42 | −3.53 … +3.54 | **±0.707** (bipolar, centred) | triangle |
+| saw | +0.04 … +3.78 | +0.14 … +9.47 | **0 … +1.866** (unipolar, never below 0) | rising ramp then a fast drop (Osc A pitch rises over B's cycle) |
+| pulse 50 % | 0 … +2.42 | 0 … +6.03 | **0 / +1.208** (unipolar) | two-level |
+| pulse 25 % | 0 … +2.42 | 0 … +6.03 | 0 / +1.208 (same levels, only the time spent high changes) | two-level |
+| saw + tri | −0.94 … +2.29 | −2.35 … +5.76 | | = 0.253·saw + 1.015·tri using the rows above |
+| saw + pulse | +0.04 … +3.57 | +0.11 … +8.93 | | = 0.755·saw + 0.297·pulse |
+| none selected | 0 | 0 | | no modulation |
+
+So the source is **not** each waveform normalized to ±1. Its size follows the waveforms' audio amplitudes (peak-to-peak saw : tri = 1.32 here vs 0.61 : 0.465 = 1.31 in audio; pulse : tri = 0.85 vs 0.82), but **saw and pulse are unipolar** (from 0 upward, as if not DC-free), while the triangle is centred on 0. Write it as: PM_B = 0.707 st/unit × (tri, ±1) for the triangle, 1.866 st/unit × (saw ramp 0 → 1), 1.208 st/unit × (pulse 0 or 1), and combinations as the mix weights applied to these. The other destinations scale the same way relative to the triangle figures (PW ±0.058, cutoff −0.224 … +0.250 octaves per unit for the triangle). At audio rate this unipolar shape is why Osc A's average pitch rises with the amount (C3, saw, amount 4: Osc A cycles 158–173 Hz instead of 130.9 Hz).
 
 Combined with sync this gives the classic sweeping sync sound: Poly-Mod filter env → Osc A pitch with sync on.
 

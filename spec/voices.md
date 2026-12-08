@@ -21,6 +21,8 @@ Measured by giving each voice a recognizable pitch offset (pitch dispersion 1.0)
 - **Detune** `detune` (display 0.5 … 10, linear: display = 0.5 + 9.5·knob): the five voices sit at symmetric offsets **−7.1, −4.25, 0, +4.25, +7.1 cents per display unit** (ratio 0.6 between inner and outer pairs). Measured at C7: display 0.5 → −3.56, −2.12, 0, +2.11, +3.54 cents; 2.88 → −20.4, −12.2, 0, +12.2, +20.4; 5.25 → −37.2, −22.3, 0, +22.3, +37.2; 10 → inner pair ±42.6 (outer pair ≈ ±71, outside the analysis window). The minimum (0.5) is not zero detune. Per-voice dispersion offsets add on top.
 - **Level**: the 5 voices are simply summed (no gain compensation; see signal_flow.md).
 - **Envelopes retrigger on every new unison note**, from their current level, with Legato on or off (measured with the noise source so the level reading does not depend on oscillator phases).
+- **Returning to a still-held note** (the top note is released): the voices change pitch **and the envelopes retrigger** (attack from the current level: hold 48, add 60, release 60 after the envelope settled at sustain 0.3 → level 0.23 → 0.30 after 0.1 s, 0.62 after 0.6 s, 0.70 after 1.0 s, then decays again), with Legato on or off and with or without glide.
+- **Glide on the return** follows the Legato switch: Legato **off** → the return glides at the normal rate (display 0.727 s/oct: 60 → 48 over 0.73 s, linear); Legato **on** → the return jumps immediately (no glide), even though the upward overlapping note did glide.
 - **Stereo**: none; unison output is mono like everything else.
 
 ## Glide
@@ -34,7 +36,7 @@ Glide is per voice and starts from the **last played note's pitch** (the previou
 - On: glide only when the new note overlaps a held note (legato playing); separated notes jump to pitch. Measured in poly mode with 2 notes: separated → no glide; overlapping → glide over the full time.
 - Envelope retriggering is not changed by Legato in the cases measured.
 
-Uncertainty: the unison-with-overlap glide was harder to track (5 summed voices); the poly results are solid (±5 ms).
+Unison (measured with the filter lowered to 148 Hz so the fundamental dominates): an overlapping upward note glides at the same constant rate with Legato off or on (48 → 60 in 0.72 s at display 0.727). For the return to a held note see Unison above. Uncertainty ±10 ms.
 
 ## Pitch bend
 
