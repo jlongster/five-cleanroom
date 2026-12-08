@@ -169,6 +169,11 @@ impl Synth {
         std::array::from_fn(|i| self.voices[i].pitch)
     }
 
+    /// Each voice's amp-envelope level (for tests and displays).
+    pub fn amp_levels(&self) -> [f32; VOICES] {
+        std::array::from_fn(|i| self.voices[i].aenv.level)
+    }
+
     fn glide_on(&self) -> bool {
         curves::glide_s(self.target.get(P::Glide)) > 0.0
     }
@@ -283,9 +288,11 @@ impl Synth {
             match self.held[..self.held_len].last().copied() {
                 // Last-note priority with return to keys still held.
                 Some(back) if self.unison_note == Some(note) => {
-                    let glide = self.glide_on();
+                    // The envelopes retrigger; the return glides unless Legato is on.
+                    let glide = self.glide_on() && !self.target.on(P::Legato);
                     for v in self.voices.iter_mut() {
-                        v.retarget(back, glide);
+                        let from = glide.then_some(v.pitch);
+                        v.start(back, stamp, from);
                     }
                     self.unison_note = Some(back);
                     self.last_note = Some(back);
@@ -356,7 +363,14 @@ impl Synth {
                 tri: tb * curves::TRI_AMP,
                 duty: b_low,
             },
-            b_mod_shape: Shape { saw: sb, pulse: pb, tri: tb, duty: b_low },
+            // A unipolar ramp is (saw + 1)/2, a unipolar pulse (pulse + 1)/2.
+            b_mod_shape: Shape {
+                saw: sb * curves::PMOD_B_SAW * 0.5,
+                pulse: pb * curves::PMOD_B_PULSE * 0.5,
+                tri: tb,
+                duty: b_low,
+            },
+            b_mod_dc: (sb * curves::PMOD_B_SAW + pb * curves::PMOD_B_PULSE) * 0.5,
             b_low: p.on(P::OscBLowFreq),
             b_kbd: p.on(P::OscBKbd),
             mix_a: curves::mix_gain(p.get(P::MixOscA)),

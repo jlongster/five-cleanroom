@@ -180,18 +180,50 @@ pub const FC_WARP: &[(f32, f32)] = &[
     (200.0, 1.0),
     (409.0, 1.015),
     (807.0, 1.03),
-    (1593.0, 1.05),
-    (2238.0, 1.065),
-    (3145.0, 1.095),
-    (4420.0, 1.13),
-    (5239.0, 1.165),
-    (6210.0, 1.2),
+    (1593.0, 1.04),
+    (2238.0, 1.05),
+    (3145.0, 1.076),
+    (4420.0, 1.123),
+    (5239.0, 1.16),
+    (6210.0, 1.197),
     (8000.0, 1.28),
     (10000.0, 1.38),
     (12000.0, 1.5),
     (16000.0, 1.79),
     (40000.0, 1.79),
 ];
+/// With resonance at high cutoffs (data/filter_high_cutoff_resonance.csv) one ideal ladder fits
+/// best (1–15 kHz, peak included) with less of that widening and a little less feedback than at
+/// low cutoffs. Rows: nominal cutoff; columns: resonance display. Values: the fraction of the
+/// widening that remains, and the feedback scale (fitted k / low-cutoff k).
+pub const HIGH_FC_HZ: [f32; 4] = [1500.0, 3145.3, 4419.6, 6210.0];
+pub const HIGH_RES_DISPLAY: [f32; 6] = [0.0, 3.0, 5.0, 6.0, 6.5, 6.8];
+pub const HIGH_WARP_LEFT: [[f32; 6]; 4] = [
+    [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+    [1.0, 0.938, 0.688, 0.25, 0.125, 0.125],
+    [1.0, 0.885, 0.615, 0.577, 0.615, 0.615],
+    [1.0, 0.825, 0.5, 0.2, 0.075, 0.025],
+];
+pub const HIGH_K_SCALE: [[f32; 6]; 4] = [
+    [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+    [1.0, 0.898, 0.959, 0.958, 0.910, 0.887],
+    [1.0, 0.829, 0.832, 0.781, 0.730, 0.727],
+    [1.0, 0.751, 0.819, 0.903, 0.905, 0.907],
+];
+
+fn grid(t: &[[f32; 6]; 4], res: f32, fc: f32) -> f32 {
+    let row = |r: &[f32; 6]| lerp_table(&std::array::from_fn::<(f32, f32), 6, _>(|i| (HIGH_RES_DISPLAY[i], r[i])), res);
+    let pts: [(f32, f32); 4] = std::array::from_fn(|i| (HIGH_FC_HZ[i], row(&t[i])));
+    lerp_table(&pts, fc)
+}
+
+/// (widening left, feedback scale) at resonance display `res` and nominal cutoff `fc`.
+pub fn high_cutoff_shape(res: f32, fc: f32) -> (f32, f32) {
+    if fc <= HIGH_FC_HZ[0] {
+        return (1.0, 1.0);
+    }
+    (grid(&HIGH_WARP_LEFT, res, fc), grid(&HIGH_K_SCALE, res, fc))
+}
 
 // --- Envelopes (spec/envelopes.md) ---
 
@@ -227,8 +259,12 @@ pub const WMOD_NOISE_STD: f32 = 0.45;
 pub const PMOD_ENV_SEMIS: f32 = 3.663;
 pub const PMOD_ENV_PW: f32 = 0.299;
 pub const PMOD_ENV_OCT: f32 = 1.753;
-/// Osc B (±1) → pitch (st), PW (low fraction), cutoff (oct, up / down).
-pub const PMOD_B_SEMIS: f32 = 0.70;
+/// Osc B → pitch (st), PW (low fraction), cutoff (oct, up / down), per unit of the triangle
+/// (±1). Saw and pulse are unipolar sources (spec/modulation.md, Q8): saw 0 → 1.866 st and pulse
+/// 0 / 1.208 st per unit, i.e. these multiples of the triangle's unit.
+pub const PMOD_B_SEMIS: f32 = 0.707;
+pub const PMOD_B_SAW: f32 = 1.866 / 0.707;
+pub const PMOD_B_PULSE: f32 = 1.208 / 0.707;
 pub const PMOD_B_PW: f32 = 0.058;
 pub const PMOD_B_OCT_UP: f32 = 0.250;
 pub const PMOD_B_OCT_DOWN: f32 = 0.224;

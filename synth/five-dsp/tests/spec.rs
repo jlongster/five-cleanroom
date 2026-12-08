@@ -564,3 +564,135 @@ fn debug_self_osc() {
         println!("knob {k}: {f} Hz (nominal {}) rms {r}", five_dsp::curves::cutoff_hz(k));
     }
 }
+
+// --- Q6: high cutoffs with resonance (data/filter_high_cutoff_resonance.csv) ---
+
+const HIGH_GRID: &str = include_str!("../../../spec/data/filter_high_cutoff_resonance.csv");
+
+#[test]
+fn high_cutoff_response_with_resonance_matches_the_grid() {
+    let noise = |knob: f32, res: f32, open: bool| {
+        let x = play(
+            |p| {
+                p.set(P::MixOscA, 0.0);
+                p.set(P::MixNoise, 1.0);
+                p.set(P::FilterCutoff, if open { 1.0 } else { knob });
+                p.set(P::FilterRes, if open { 0.0 } else { res });
+                if open {
+                    p.set(P::FilterKbd, 1.0);
+                }
+            },
+            if open { 127 } else { 60 },
+            6.0,
+        );
+        x[(0.5 * SR) as usize..].to_vec()
+    };
+    let open = noise(1.0, 0.0, true);
+    let mut lines = HIGH_GRID.lines();
+    let head: Vec<&str> = lines.next().unwrap().split(',').collect();
+    let freqs: Vec<(usize, f32)> = head
+        .iter()
+        .enumerate()
+        .filter_map(|(i, h)| h.strip_suffix("Hz").and_then(|f| f.parse().ok()).map(|f| (i, f)))
+        .filter(|(_, f)| *f >= 1000.0)
+        .collect();
+    let col = |name: &str| head.iter().position(|h| *h == name).unwrap();
+    let (ck, rk) = (col("cutoff_knob"), col("res_knob"));
+    // The best any single ideal ladder can do on these points (1–15 kHz), per row.
+    let best =
+        [0.31f32, 1.33, 2.23, 2.82, 3.05, 3.20, 0.39, 0.90, 1.65, 1.65, 1.51, 1.49, 0.50, 0.55, 1.00, 1.69, 1.92, 2.05];
+    for (line, fit) in lines.zip(best) {
+        let r: Vec<&str> = line.split(',').collect();
+        let (knob, res): (f32, f32) = (r[ck].parse().unwrap(), r[rk].parse().unwrap());
+        let x = noise(knob, res, false);
+        let mut err = 0.0;
+        for &(i, f) in &freqs {
+            let want: f32 = r[i].parse().unwrap();
+            let got = 10.0 * (band_power(&x, f) / band_power(&open, f)).log10() as f32;
+            err += (got - want).powi(2);
+            if std::env::var_os("FIVE_GRID").is_some() {
+                eprintln!("  {f}: got {got:.2} want {want}");
+            }
+        }
+        let rms = (err / freqs.len() as f32).sqrt();
+        eprintln!("knob {knob} res {res}: rms {rms:.2} dB (best single ladder {fit})");
+        assert!(rms <= fit + 0.5, "knob {knob} res {res}: rms error {rms} dB");
+    }
+}
+
+// --- Q8: Osc B as a Poly-Mod source ---
+
+/// 1st and 99th percentile of Osc A's per-cycle pitch, semitones re its unmodulated pitch.
+fn pm_pitch_range(b: impl Fn(&mut Params), amount: f32) -> (f32, f32) {
+    let setup = |p: &mut Params| {
+        p.set(P::OscASaw, 0.0);
+        p.set(P::OscAPulse, 1.0);
+        p.set(P::OscBLowFreq, 1.0);
+        p.set(P::OscBKbd, 0.0);
+        p.set(P::PmodFreqA, 1.0);
+        b(p);
+    };
+    let base = freq(tail(&play(|p| setup(p), 72, 1.5), 1.0));
+    let x = play(
+        |p| {
+            setup(p);
+            p.set(P::PmodOscB, amount);
+        },
+        72,
+        3.0,
+    );
+    let x = tail(&x, 2.4);
+    let mut t = Vec::new();
+    for i in 1..x.len() {
+        if x[i - 1] < 0.0 && x[i] >= 0.0 {
+            t.push(i as f32 - 1.0 + x[i - 1] / (x[i - 1] - x[i]));
+        }
+    }
+    let mut st: Vec<f32> = t.windows(2).map(|w| 12.0 * (SR / (w[1] - w[0]) / base).log2()).collect();
+    st.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    (st[st.len() / 100], st[st.len() * 99 / 100])
+}
+
+#[test]
+fn osc_b_poly_mod_scale_and_polarity_per_waveform() {
+    // modulation.md, amount 5: triangle −3.53 … +3.54, saw +0.14 … +9.47, pulse 0 … +6.03.
+    for (name, set, lo, hi) in [
+        ("triangle", P::OscBTri, -3.53f32, 3.54f32),
+        ("saw", P::OscBSaw, 0.14, 9.47),
+        ("pulse", P::OscBPulse, 0.0, 6.03),
+    ] {
+        let (a, b) = pm_pitch_range(|p| p.set(set, 1.0), 0.5);
+        close(a, lo, 0.35, &format!("{name} low"));
+        close(b, hi, 0.35, &format!("{name} high"));
+    }
+}
+
+// --- Q7: unison return to a held note ---
+
+#[test]
+fn unison_return_retriggers_and_glides_unless_legato() {
+    for legato in [false, true] {
+        let mut s = synth(|p| {
+            p.set(P::Unison, 1.0);
+            p.set(P::Glide, 0.8);
+            p.set(P::Legato, if legato { 1.0 } else { 0.0 });
+            p.set(P::AenvAttack, 0.6);
+            p.set(P::AenvDecay, 0.3);
+            p.set(P::AenvSustain, 0.3);
+        });
+        s.event(Event::NoteOn { note: 48, vel: 100 });
+        render(&mut s, 0.1);
+        s.event(Event::NoteOn { note: 60, vel: 100 });
+        render(&mut s, 3.0);
+        close(s.amp_levels()[2], 0.3, 0.01, "settled at sustain");
+        s.event(Event::NoteOff { note: 60 });
+        render(&mut s, 0.6);
+        assert!(s.amp_levels()[2] > 0.5, "the return retriggers (level {})", s.amp_levels()[2]);
+        let p = s.voice_pitches()[2];
+        if legato {
+            close(p, 48.0, 1e-3, "Legato on: the return jumps");
+        } else {
+            assert!(p > 48.5, "Legato off: the return glides ({p})");
+        }
+    }
+}

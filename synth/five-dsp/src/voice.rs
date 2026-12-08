@@ -15,8 +15,10 @@ pub struct Ctl {
     pub sync: bool,
     pub b_semis: f32,
     pub b_shape: Shape,
-    /// Osc B with each waveform at ±1, the Poly-Mod source.
+    /// Osc B as the Poly-Mod source (triangle ±1, saw and pulse unipolar): the waveform part
+    /// and its DC offset.
     pub b_mod_shape: Shape,
+    pub b_mod_dc: f32,
     pub b_low: bool,
     pub b_kbd: bool,
     pub mix_a: f32,
@@ -113,15 +115,6 @@ impl Voice {
         self.aenv.gate_on();
     }
 
-    /// Moves to a new note without retriggering the envelopes.
-    pub fn retarget(&mut self, note: u8, glide: bool) {
-        self.note = note;
-        self.target = note as f32;
-        if !glide {
-            self.pitch = self.target;
-        }
-    }
-
     pub fn release(&mut self, stamp: u64) {
         self.gate = false;
         self.sustained = false;
@@ -178,7 +171,6 @@ impl Voice {
         } else {
             (c::resonance_k(res), 0.0)
         };
-        let osc_blend = 1.0 - (k_lin / 4.0).min(1.0);
         let b_mod = c.pm_b > 0.0;
         for n in 0..out.len() {
             if self.pitch != self.target {
@@ -189,7 +181,7 @@ impl Voice {
             let ae = self.aenv.step();
             let w = wm[n] * mod_scale;
             let pe = c.pm_env * fe;
-            let pb = c.pm_b * self.ob_mod_last;
+            let pb = c.pm_b * (self.ob_mod_last + c.b_mod_dc);
 
             let mut b_note = if c.b_kbd { self.pitch } else { c::KBD_OFF_NOTE } + self.off_b;
             let mut b_shape = c.b_shape;
@@ -246,11 +238,15 @@ impl Voice {
                 cut += w * c::WMOD_FILTER_OCT;
             }
             let mut fc = cut.clamp(1.0, 16.0).exp2();
-            if fc > 200.0 && osc_blend > 0.0 {
-                // Self-oscillation stays at the nominal cutoff; the response below it is wider.
-                fc *= 1.0 + (c::lerp_table(c::FC_WARP, fc) - 1.0) * osc_blend;
+            let mut k = k_lin;
+            if fc > 200.0 && !self_osc {
+                // Below self-oscillation the response is wider than the nominal cutoff, with less
+                // feedback at high cutoffs; self-oscillation stays at the nominal cutoff.
+                let (left, k_scale) = c::high_cutoff_shape(res, fc);
+                k *= k_scale;
+                fc *= 1.0 + (c::lerp_table(c::FC_WARP, fc) - 1.0) * left;
             }
-            self.filt.set(fc, k_lin, sat, c.os_sr);
+            self.filt.set(fc, k, sat, c.os_sr);
             let y = self.filt.process(mix);
             out[n] += y * ae * level;
         }
