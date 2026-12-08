@@ -59,3 +59,11 @@ In unison, when the top note is released and the voices return to a still-held n
 modulation.md gives ±0.70 st per unit for Osc B triangle (±1). We scale every Osc B waveform to ±1 before Poly-Mod (saw ±1, pulse ±1, combinations with the mix weights), not by their audio amplitudes (saw ±0.61 vs triangle ±0.465). If a measurement of Osc B saw → Osc A pitch at a known amount is easy, it would settle this.
 
 **Answer:** Measured (Osc B in Lo-Freq, keyboard off → Osc A pitch, amounts 2 and 5). **The ±1 normalization is not what the reference does.** Per amount unit: triangle **±0.707 st** (bipolar); saw **0 … +1.866 st** (unipolar, rising ramp: Osc A rises over B's cycle, then drops); pulse **0 or +1.208 st** (unipolar; pulse width changes only the time spent high). That ratio follows the audio amplitudes (saw : tri pk-pk 1.32 vs 0.61 : 0.465 = 1.31; pulse : tri 0.85 vs 0.82), but saw and pulse are offset to start at 0 instead of being centred. Combinations match the mix weights applied to these (saw+tri at amount 5: −2.35 … +5.76 measured vs −2.41 … +5.95 predicted; saw+pulse: +0.11 … +8.93 vs 0 … +8.84). Table in modulation.md (Poly-Mod). (analysis)
+
+## Q9: Finer data around the resonant peak at high cutoffs, and one row between 1.5 and 3 kHz
+
+Five now uses a two-part filter at high cutoffs: a resonant ladder near the nominal cutoff in parallel with a broad 4-pole (≈1.75× nominal at knob 1.0) mixed in at ≈20 %. Fitted to `filter_high_cutoff_resonance.csv`, this brings knob 1.0, resonance 3–6.8 from 1.6–3.8 dB rms to 1.4–2.5 dB (peak included). What's left is structured: at knob 1.0, resonance 6.5 the model is about +1.8 dB at 1 kHz and −3.6 / −4.8 dB at 5 / 8 kHz, so the reference's peak looks wider than either part. To fit the peak's width (rather than guess another structure), could you measure:
+
+1. Knob 1.0 and 0.95 at resonance 5, 6 and 6.8: dB relative to fully open at 250 Hz steps from 3 kHz to 9 kHz (or the PSD ratio at full resolution as a CSV).
+2. The same grid as `filter_high_cutoff_resonance.csv` for knob 0.85 (≈2.24 kHz) and 0.8 (≈1.6 kHz), so we know where the broad part starts (we currently assume it fades in from 1.5 kHz).
+3. Whether the shape depends on how the cutoff got there: knob 0.8 plus key follow, two octaves up (nominal ≈6.4 kHz), resonance 5 and 6.5, against knob 1.0 at the same resonance.

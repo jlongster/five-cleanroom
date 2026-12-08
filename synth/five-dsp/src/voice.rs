@@ -71,6 +71,8 @@ pub struct Voice {
     osc_b: Osc,
     osc_b_mod: Osc,
     filt: Ladder,
+    /// The broad part of the filter at high cutoffs (see `curves::filter_shape`).
+    broad: Ladder,
     pub fenv: Env,
     pub aenv: Env,
     ob_mod_last: f32,
@@ -129,6 +131,7 @@ impl Voice {
         self.fenv.kill();
         self.aenv.kill();
         self.filt.reset();
+        self.broad.reset();
     }
 
     /// Per-block setup: envelope times with this voice's spread, and pitch offsets.
@@ -237,17 +240,23 @@ impl Voice {
             if c.wm_filter {
                 cut += w * c::WMOD_FILTER_OCT;
             }
-            let mut fc = cut.clamp(1.0, 16.0).exp2();
-            let mut k = k_lin;
-            if fc > 200.0 && !self_osc {
-                // Below self-oscillation the response is wider than the nominal cutoff, with less
-                // feedback at high cutoffs; self-oscillation stays at the nominal cutoff.
-                let (left, k_scale) = c::high_cutoff_shape(res, fc);
-                k *= k_scale;
-                fc *= 1.0 + (c::lerp_table(c::FC_WARP, fc) - 1.0) * left;
-            }
-            self.filt.set(fc, k, sat, c.os_sr);
-            let y = self.filt.process(mix);
+            let fc = cut.clamp(1.0, 16.0).exp2();
+            let y = if self_osc {
+                // Self-oscillation sits at the nominal cutoff.
+                self.filt.set(fc, k_lin, sat, c.os_sr);
+                self.filt.process(mix)
+            } else {
+                let sh = c::filter_shape(res, fc);
+                self.filt.set(fc * sh.ratio, k_lin * sh.k_scale, 0.0, c.os_sr);
+                let main = self.filt.process(mix);
+                if sh.broad_mix > 0.0 {
+                    self.broad.set(fc * sh.broad_ratio, c::HIGH_BROAD_K, 0.0, c.os_sr);
+                    let broad = self.broad.process(mix);
+                    main + (broad - main) * sh.broad_mix
+                } else {
+                    main
+                }
+            };
             out[n] += y * ae * level;
         }
     }

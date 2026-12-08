@@ -192,24 +192,37 @@ pub const FC_WARP: &[(f32, f32)] = &[
     (16000.0, 1.79),
     (40000.0, 1.79),
 ];
-/// With resonance at high cutoffs (data/filter_high_cutoff_resonance.csv) one ideal ladder fits
-/// best (1–15 kHz, peak included) with less of that widening and a little less feedback than at
-/// low cutoffs. Rows: nominal cutoff; columns: resonance display. Values: the fraction of the
-/// widening that remains, and the feedback scale (fitted k / low-cutoff k).
+/// With resonance at high cutoffs (data/filter_high_cutoff_resonance.csv) the reference keeps its
+/// resonant peak near the nominal cutoff but its skirts and passband stay broad, which one ladder
+/// can't do. Five uses two parts in parallel: the resonant ladder near the nominal cutoff, plus a
+/// broad, nearly unresonant 4-pole at a much higher cutoff mixed in at `HIGH_BROAD_MIX`. Fitted per
+/// row of the grid (nominal cutoff) and column (resonance display), peak included.
 pub const HIGH_FC_HZ: [f32; 4] = [1500.0, 3145.3, 4419.6, 6210.0];
 pub const HIGH_RES_DISPLAY: [f32; 6] = [0.0, 3.0, 5.0, 6.0, 6.5, 6.8];
+/// The fraction of the resonance-0 widening (`FC_WARP`) the resonant part keeps.
 pub const HIGH_WARP_LEFT: [[f32; 6]; 4] = [
     [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-    [1.0, 0.938, 0.688, 0.25, 0.125, 0.125],
-    [1.0, 0.885, 0.615, 0.577, 0.615, 0.615],
-    [1.0, 0.825, 0.5, 0.2, 0.075, 0.025],
+    [1.0, 0.947, 0.395, -0.013, -0.145, -0.171],
+    [1.0, 0.496, 0.081, 0.081, 0.016, 0.016],
+    [1.0, 0.365, 0.05, 0.01, -0.03, -0.055],
 ];
+/// The resonant part's feedback over the low-cutoff k.
 pub const HIGH_K_SCALE: [[f32; 6]; 4] = [
     [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-    [1.0, 0.898, 0.959, 0.958, 0.910, 0.887],
-    [1.0, 0.829, 0.832, 0.781, 0.730, 0.727],
-    [1.0, 0.751, 0.819, 0.903, 0.905, 0.907],
+    [1.0, 1.0, 1.042, 1.010, 0.973, 0.980],
+    [1.0, 1.065, 1.056, 0.998, 0.964, 0.955],
+    [1.0, 1.052, 1.051, 1.013, 0.970, 0.969],
 ];
+/// How much of the broad part is mixed in.
+pub const HIGH_BROAD_MIX: [[f32; 6]; 4] = [
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.05, 0.069, 0.103, 0.117, 0.102],
+    [0.0, 0.110, 0.117, 0.096, 0.098, 0.096],
+    [0.0, 0.174, 0.202, 0.198, 0.201, 0.205],
+];
+/// The broad part's cutoff over the nominal cutoff, and its residual feedback.
+pub const HIGH_BROAD_RATIO: &[(f32, f32)] = &[(1500.0, 1.3), (3145.3, 1.48), (4419.6, 1.66), (6210.0, 1.75)];
+pub const HIGH_BROAD_K: f32 = 0.05;
 
 fn grid(t: &[[f32; 6]; 4], res: f32, fc: f32) -> f32 {
     let row = |r: &[f32; 6]| lerp_table(&std::array::from_fn::<(f32, f32), 6, _>(|i| (HIGH_RES_DISPLAY[i], r[i])), res);
@@ -217,12 +230,28 @@ fn grid(t: &[[f32; 6]; 4], res: f32, fc: f32) -> f32 {
     lerp_table(&pts, fc)
 }
 
-/// (widening left, feedback scale) at resonance display `res` and nominal cutoff `fc`.
-pub fn high_cutoff_shape(res: f32, fc: f32) -> (f32, f32) {
+/// The filter's shape at resonance display `res` and nominal cutoff `fc` (below self-oscillation).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FilterShape {
+    /// Resonant part: cutoff ratio and feedback scale.
+    pub ratio: f32,
+    pub k_scale: f32,
+    /// Broad part: mix and cutoff ratio.
+    pub broad_mix: f32,
+    pub broad_ratio: f32,
+}
+
+pub fn filter_shape(res: f32, fc: f32) -> FilterShape {
+    let warp = lerp_table(FC_WARP, fc);
     if fc <= HIGH_FC_HZ[0] {
-        return (1.0, 1.0);
+        return FilterShape { ratio: warp, k_scale: 1.0, broad_mix: 0.0, broad_ratio: 1.0 };
     }
-    (grid(&HIGH_WARP_LEFT, res, fc), grid(&HIGH_K_SCALE, res, fc))
+    FilterShape {
+        ratio: 1.0 + (warp - 1.0) * grid(&HIGH_WARP_LEFT, res, fc),
+        k_scale: grid(&HIGH_K_SCALE, res, fc),
+        broad_mix: grid(&HIGH_BROAD_MIX, res, fc),
+        broad_ratio: lerp_table(HIGH_BROAD_RATIO, fc),
+    }
 }
 
 // --- Envelopes (spec/envelopes.md) ---

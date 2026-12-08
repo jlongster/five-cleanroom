@@ -597,10 +597,12 @@ fn high_cutoff_response_with_resonance_matches_the_grid() {
         .filter(|(_, f)| *f >= 1000.0)
         .collect();
     let col = |name: &str| head.iter().position(|h| *h == name).unwrap();
-    let (ck, rk) = (col("cutoff_knob"), col("res_knob"));
-    // The best any single ideal ladder can do on these points (1–15 kHz), per row.
+    let (ck, rk, ph, pd) = (col("cutoff_knob"), col("res_knob"), col("peak_hz"), col("peak_db"));
+    // The best the analog two-part model (resonant ladder + broad 4-pole) can do on these points,
+    // peak included, per row; Five's digital version must come within 0.4 dB of it.
     let best =
-        [0.31f32, 1.33, 2.23, 2.82, 3.05, 3.20, 0.39, 0.90, 1.65, 1.65, 1.51, 1.49, 0.50, 0.55, 1.00, 1.69, 1.92, 2.05];
+        [0.31f32, 1.50, 2.01, 2.14, 2.23, 2.36, 0.39, 1.14, 1.62, 1.87, 1.95, 2.03, 0.50, 0.89, 0.91, 1.19, 1.34, 1.60];
+    let mut band = Vec::new();
     for (line, fit) in lines.zip(best) {
         let r: Vec<&str> = line.split(',').collect();
         let (knob, res): (f32, f32) = (r[ck].parse().unwrap(), r[rk].parse().unwrap());
@@ -614,10 +616,26 @@ fn high_cutoff_response_with_resonance_matches_the_grid() {
                 eprintln!("  {f}: got {got:.2} want {want}");
             }
         }
-        let rms = (err / freqs.len() as f32).sqrt();
-        eprintln!("knob {knob} res {res}: rms {rms:.2} dB (best single ladder {fit})");
-        assert!(rms <= fit + 0.5, "knob {knob} res {res}: rms error {rms} dB");
+        let rms_points = (err / freqs.len() as f32).sqrt();
+        let mut n = freqs.len() as f32;
+        if res > 0.0 {
+            // The resonant peak too.
+            let (f, want): (f32, f32) = (r[ph].parse().unwrap(), r[pd].parse().unwrap());
+            let got = 10.0 * (band_power(&x, f) / band_power(&open, f)).log10() as f32;
+            err += (got - want).powi(2);
+            n += 1.0;
+        }
+        let rms = (err / n).sqrt();
+        eprintln!("knob {knob} res {res}: rms {rms:.2} dB with the peak, {rms_points:.2} without (model limit {fit})");
+        assert!(rms <= fit + 0.4, "knob {knob} res {res}: rms error {rms} dB");
+        if knob == 1.0 && res >= 0.3 {
+            band.push(rms);
+        }
     }
+    // The band a single ladder couldn't match (knob 1.0, resonance 3 … 6.8): was 1.6 … 3.8 dB.
+    assert!(band.iter().all(|&r| r < 2.6), "knob 1.0 band: {band:?}");
+    let mean = band.iter().sum::<f32>() / band.len() as f32;
+    assert!(mean < 2.2, "knob 1.0 band mean {mean}");
 }
 
 // --- Q8: Osc B as a Poly-Mod source ---
