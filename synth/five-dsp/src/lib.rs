@@ -13,6 +13,7 @@ pub mod params;
 #[cfg(feature = "patch")]
 pub mod patch;
 pub mod synth;
+pub mod tables;
 pub mod voice;
 
 pub use params::{COUNT, Kind, P, PARAMS, ParamInfo, Params, Section};

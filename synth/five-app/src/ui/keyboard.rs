@@ -49,40 +49,37 @@ pub fn note_at(x: f32, y: f32) -> Option<u8> {
 pub fn keyboard(s: &App) -> El {
     let w = whites() as f32 * WHITE_W;
     let lit = oklch(0.78, 0.12, 48.0);
-    let mut keys = el()
-        .key("keyboard")
-        .role("group")
-        .label("Keyboard")
-        .size(w, WHITE_H)
-        .cursor(Cursor::Pointer)
-        .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
-            let at = note_at(d.x, d.y);
-            match d.phase {
-                Phase::Down => {
-                    if let Some(n) = at {
-                        s.pointer_note = Some(n);
-                        s.press(n, 100);
-                    }
-                }
-                Phase::Move => {
-                    if at != s.pointer_note {
-                        if let Some(old) = s.pointer_note.take() {
-                            s.release(old);
-                        }
+    let mut keys =
+        el().key("keyboard").role("group").label("Keyboard").size(w, WHITE_H).cursor(Cursor::Pointer).on_drag(
+            |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+                let at = note_at(d.x, d.y);
+                match d.phase {
+                    Phase::Down => {
                         if let Some(n) = at {
                             s.pointer_note = Some(n);
                             s.press(n, 100);
                         }
                     }
-                    tx.instant();
-                }
-                Phase::Up => {
-                    if let Some(old) = s.pointer_note.take() {
-                        s.release(old);
+                    Phase::Move => {
+                        if at != s.pointer_note {
+                            if let Some(old) = s.pointer_note.take() {
+                                s.release(old);
+                            }
+                            if let Some(n) = at {
+                                s.pointer_note = Some(n);
+                                s.press(n, 100);
+                            }
+                        }
+                        tx.instant();
+                    }
+                    Phase::Up => {
+                        if let Some(old) = s.pointer_note.take() {
+                            s.release(old);
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
     for n in (LOW..=HIGH).filter(|&n| !is_black(n)) {
         let on = s.lit[n as usize] > 0;
         let mut k = el()
@@ -92,11 +89,7 @@ pub fn keyboard(s: &App) -> El {
             .radius(4.0)
             .gradient(
                 if on { lit } else { oklch(0.95, 0.008, 85.0) },
-                if on {
-                    oklch(0.7, 0.13, 48.0)
-                } else {
-                    oklch(0.86, 0.01, 85.0)
-                },
+                if on { oklch(0.7, 0.13, 48.0) } else { oklch(0.86, 0.01, 85.0) },
             );
         if n % 12 == 0 {
             k = k.child(
@@ -117,11 +110,7 @@ pub fn keyboard(s: &App) -> El {
                 .radius(3.0)
                 .gradient(
                     if on { lit } else { oklch(0.3, 0.01, 252.0) },
-                    if on {
-                        oklch(0.62, 0.13, 48.0)
-                    } else {
-                        oklch(0.17, 0.01, 252.0)
-                    },
+                    if on { oklch(0.62, 0.13, 48.0) } else { oklch(0.17, 0.01, 252.0) },
                 )
                 .shadow(2.0, 4.0, pal::shadow()),
         );
@@ -129,14 +118,7 @@ pub fn keyboard(s: &App) -> El {
     keys
 }
 
-fn wheel(
-    key: &'static str,
-    label: &'static str,
-    v: f32,
-    bipolar: bool,
-    set: fn(&mut App, f32),
-    spring: bool,
-) -> El {
+fn wheel(key: &'static str, label: &'static str, v: f32, bipolar: bool, set: fn(&mut App, f32), spring: bool) -> El {
     let (w, h) = (26.0, WHITE_H - 20.0);
     let t = if bipolar { (v + 1.0) / 2.0 } else { v };
     let y = (1.0 - t) * (h - 14.0);
@@ -166,36 +148,21 @@ fn wheel(
                 }
             }
         })
-        .child(
-            el().size(w - 6.0, 12.0)
-                .absolute(3.0, y + 1.0)
-                .radius(4.0)
-                .fill(if t.abs() > 0.0 { acc } else { pal::muted() }),
-        );
-    col()
-        .gap(4.0)
-        .items_center()
-        .child(strip)
-        .child(text(label).font(super::widgets::LABEL).color(pal::muted()))
+        .child(el().size(w - 6.0, 12.0).absolute(3.0, y + 1.0).radius(4.0).fill(if t.abs() > 0.0 {
+            acc
+        } else {
+            pal::muted()
+        }));
+    col().gap(4.0).items_center().child(strip).child(text(label).font(super::widgets::LABEL).color(pal::muted()))
 }
 
 pub fn wheels(s: &App) -> El {
-    row()
-        .gap(8.0)
-        .child(wheel(
-            "wheel/bend",
-            "Bend",
-            s.bend,
-            true,
-            App::set_bend,
-            true,
-        ))
-        .child(wheel(
-            "wheel/mod",
-            "Mod",
-            s.wheel,
-            false,
-            App::set_wheel,
-            false,
-        ))
+    row().gap(8.0).child(wheel("wheel/bend", "Bend", s.bend, true, App::set_bend, true)).child(wheel(
+        "wheel/mod",
+        "Mod",
+        s.wheel,
+        false,
+        App::set_wheel,
+        false,
+    ))
 }

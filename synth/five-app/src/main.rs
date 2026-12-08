@@ -125,23 +125,18 @@ impl App {
     }
 
     pub fn open_dialog(&mut self, tx: &mut Tx) {
-        let o = FileDialogOptions {
-            title: "Open Patch".into(),
-            ..Default::default()
-        }
-        .filter("Five patch", &["json"]);
+        let o = FileDialogOptions { title: "Open Patch".into(), ..Default::default() }.filter("Five patch", &["json"]);
         tx.open_file(o, |s: &mut App, r, _| match r {
-            Ok(Some(path)) => match std::fs::read_to_string(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|t| Patch::from_json(&t))
-            {
-                Ok(p) => {
-                    s.load(p);
-                    s.status = format!("Opened {}", path.display());
-                    s.path = Some(path);
+            Ok(Some(path)) => {
+                match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| Patch::from_json(&t)) {
+                    Ok(p) => {
+                        s.load(p);
+                        s.status = format!("Opened {}", path.display());
+                        s.path = Some(path);
+                    }
+                    Err(e) => s.status = format!("Couldn't open: {e}"),
                 }
-                Err(e) => s.status = format!("Couldn't open: {e}"),
-            },
+            }
             Ok(None) => {}
             Err(e) => s.status = e.to_string(),
         });
@@ -312,7 +307,7 @@ fn poll(s: &mut App, _t: f64, tx: &mut Tx) -> bool {
 
 fn main() {
     let spec = AppSpec::<App> {
-        min_size: Some((1320.0, 720.0)),
+        min_size: Some((1320.0, 660.0)),
         scenes: &[
             ("brass", |s| {
                 s.preset = 1;
@@ -332,7 +327,7 @@ fn main() {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new("Five", (1350.0, 740.0), App::new, ui::view)
+        ..AppSpec::new("Five", (1350.0, 680.0), App::new, ui::view)
     };
     RuneApp::new(spec)
         .on_key_up_capture(on_key_up)

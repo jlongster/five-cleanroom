@@ -16,10 +16,7 @@ pub struct Patch {
 
 impl Default for Patch {
     fn default() -> Self {
-        Patch {
-            name: "Init".into(),
-            params: Params::default(),
-        }
+        Patch { name: "Init".into(), params: Params::default() }
     }
 }
 
@@ -37,17 +34,8 @@ struct File {
 
 impl Patch {
     pub fn to_json(&self) -> String {
-        let params = PARAMS
-            .iter()
-            .zip(self.params.values.iter())
-            .map(|(p, v)| (p.id.to_string(), *v))
-            .collect();
-        let f = File {
-            format: FORMAT.into(),
-            version: VERSION,
-            name: self.name.clone(),
-            params,
-        };
+        let params = PARAMS.iter().zip(self.params.values.iter()).map(|(p, v)| (p.id.to_string(), *v)).collect();
+        let f = File { format: FORMAT.into(), version: VERSION, name: self.name.clone(), params };
         serde_json::to_string_pretty(&f).expect("patch serialises")
     }
 
@@ -62,14 +50,7 @@ impl Patch {
                 params.set(p, v);
             }
         }
-        Ok(Patch {
-            name: if f.name.is_empty() {
-                "Untitled".into()
-            } else {
-                f.name
-            },
-            params,
-        })
+        Ok(Patch { name: if f.name.is_empty() { "Untitled".into() } else { f.name }, params })
     }
 }
 
@@ -82,11 +63,12 @@ mod tests {
         let mut p = Patch::default();
         p.name = "Brass".into();
         p.params.set(P::FilterCutoff, 0.31);
-        p.params.set(P::VoiceCount, 2.0);
+        p.params.set(P::BendRange, 0.5);
         let back = Patch::from_json(&p.to_json()).unwrap();
         assert_eq!(back, p);
-        let q = Patch::from_json(r#"{"params": {"filter.cutoff": 0.2, "nope": 1}}"#).unwrap();
+        let q = Patch::from_json(r#"{"params": {"filter.cutoff": 0.2, "vco_1_level": 0.5, "nope": 1}}"#).unwrap();
         assert_eq!(q.params.get(P::FilterCutoff), 0.2);
-        assert_eq!(q.params.get(P::MixOscA), P::MixOscA.info().default);
+        assert_eq!(q.params.get(P::MixOscA), 0.5, "reference ids are accepted");
+        assert_eq!(q.params.get(P::MixOscB), P::MixOscB.info().default);
     }
 }

@@ -40,3 +40,15 @@ When all voices are busy, which voice is stolen? When a voice is free, is the ne
 At resonance 0, what is the response's shape (-3 dB point vs nominal cutoff, slope)? At what resonance position does it self-oscillate, and at what level? Does resonance reduce the passband (bass) level, and by how much? How far does keyboard tracking move cutoff per octave at half and full?
 
 **Answer:** (filter.md.) Resonance 0: an ideal 4-pole low-pass H = 1/(1+s/ωc)^4 within ±0.5 dB for cutoffs 50 Hz – 1.5 kHz: **−3 dB at 0.435·fc, −12 dB at fc**, 24 dB/oct asymptotically, with fc = display Hz = 6.9·900^knob (= the self-oscillation frequency). Above 1.5 kHz it gets a little broader (fit k ≈ 0.15, fc up to +12 % at knob 1); use `data/filter_response_res0.csv` there. Resonance acts as ladder feedback k (table: display 1 → 0.73, 3 → 2.05, 5 → 3.15, 6 → 3.61, 6.5 → 3.89); **self-oscillation starts between display 6.8 and 7.0**, at a level of 0.16 RMS at 7.0 rising to **0.74 RMS (peak 1.05, sine, h2 −39 dB, h3 −51 dB) at 10**, independent of cutoff. **Yes, resonance reduces the passband** as 1/(1+k): −4.6 dB at 1, −9.6 dB at 3, −12.2 dB at 5, −13.2 dB at 6.5, ≈ −11.5 dB once self-oscillating. Key tracking is **on/off only**: on = 1 octave per octave (100 %), referenced to note 36 (C2); there is no half setting. (analysis)
+
+## Q6: Filter response at knob 1.0: text vs CSV
+
+filter.md ("High cutoffs") says knob 1.0 is −2.7 dB at 3 kHz, −6.6 at 5 kHz, −15 at 8 kHz, −20 at 10 kHz relative to fully open, but `data/filter_response_res0.csv` row 1.0 has −2.4, −6.1, −12.8, −17.6. We fitted to the CSV (an ideal 4-pole at 1.2× nominal fits the CSV within 0.2 dB rms with k ≈ 0.03, no residual feedback needed). Which is right? Also: does that widening apply at resonance > 0 (we fade it out toward self-oscillation, since the self-oscillation frequency equals the nominal cutoff)?
+
+## Q7: Unison return and retrigger
+
+In unison, when the top note is released and the voices return to a still-held note, do the envelopes retrigger (we assume not: pitch changes only), and does glide apply to that return?
+
+## Q8: Osc B saw/pulse as a Poly-Mod source
+
+modulation.md gives ±0.70 st per unit for Osc B triangle (±1). We scale every Osc B waveform to ±1 before Poly-Mod (saw ±1, pulse ±1, combinations with the mix weights), not by their audio amplitudes (saw ±0.61 vs triangle ±0.465). If a measurement of Osc B saw → Osc A pitch at a known amount is easy, it would settle this.

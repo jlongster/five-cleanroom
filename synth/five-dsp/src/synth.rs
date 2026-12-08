@@ -1,17 +1,20 @@
-//! The instrument: voice allocation, unison, the global LFO and wheel-mod, parameter
-//! smoothing, oversampled rendering. Nothing here allocates after `Synth::new`.
+//! The instrument: five voices, round-robin allocation, unison, glide, the global LFO and
+//! wheel-mod, parameter smoothing, oversampled rendering and the output stage. Nothing here
+//! allocates after `Synth::new`.
 
-use crate::curves;
+use crate::curves::{self, VOICES};
 use crate::lfo::{Lfo, LfoShape, Noise};
 use crate::osc::Shape;
 use crate::oversample::Decimator;
-use crate::params::{BEND_RANGE_VALUES, COUNT, Kind, P, PARAMS, Params, VOICE_COUNT_VALUES};
+use crate::params::{COUNT, Kind, P, PARAMS, Params};
 use crate::voice::{Ctl, Voice};
 
-pub const MAX_VOICES: usize = 16;
+pub const MAX_VOICES: usize = VOICES;
 /// Output samples per control block.
 pub const BLOCK: usize = 32;
 const OS: usize = 2;
+/// Noise level so that level 10 through the filter at knob 1 gives the spec's 0.152 RMS.
+pub const NOISE_CAL: f32 = 0.56;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
@@ -35,28 +38,57 @@ pub enum Event {
     AllSoundOff,
 }
 
+/// A first-order filter in TPT form, low-pass or high-pass output.
+#[derive(Clone, Copy, Debug, Default)]
+struct OnePole {
+    g: f32,
+    s: f32,
+}
+
+impl OnePole {
+    fn new(hz: f32, sr: f32) -> OnePole {
+        let g = (std::f32::consts::PI * hz / sr).tan();
+        OnePole { g: g / (1.0 + g), s: 0.0 }
+    }
+    #[inline]
+    fn lp(&mut self, x: f32) -> f32 {
+        let v = (x - self.s) * self.g;
+        let y = v + self.s;
+        self.s = y + v;
+        y
+    }
+    #[inline]
+    fn hp(&mut self, x: f32) -> f32 {
+        x - self.lp(x)
+    }
+}
+
 pub struct Synth {
     sr: f32,
     target: Params,
     smooth: Params,
-    voices: [Voice; MAX_VOICES],
+    voices: [Voice; VOICES],
     stamp: u64,
-    /// Keys held, in press order (for unison priority).
+    /// Next voice in the rotation.
+    rr: usize,
+    /// Keys held, in press order (unison priority, legato).
     held: [u8; 128],
     held_len: usize,
+    last_note: Option<u8>,
     lfo: Lfo,
     noise: Noise,
+    noise_lp: OnePole,
+    path_lp: OnePole,
+    hp1: OnePole,
+    hp2: OnePole,
     wheel: f32,
     bend: f32,
     bend_smooth: f32,
     sustain: bool,
     decim: Decimator,
-    dc_x: f32,
-    dc_y: f32,
     mix: [f32; BLOCK * OS],
     wm: [f32; BLOCK * OS],
     nz: [f32; BLOCK * OS],
-    /// The note unison voices are on, if any.
     unison_note: Option<u8>,
     was_unison: bool,
     peak: f32,
@@ -65,23 +97,28 @@ pub struct Synth {
 impl Synth {
     pub fn new(sample_rate: f32) -> Synth {
         let p = Params::default();
+        let os = sample_rate * OS as f32;
         Synth {
             sr: sample_rate,
             target: p,
             smooth: p,
-            voices: std::array::from_fn(|i| Voice::new(i as u32 + 1)),
+            voices: std::array::from_fn(Voice::new),
             stamp: 0,
+            rr: 0,
             held: [0; 128],
             held_len: 0,
+            last_note: None,
             lfo: Lfo::default(),
             noise: Noise::new(0x5eed_1234),
+            noise_lp: OnePole::new(curves::NOISE_LPF_HZ, os),
+            path_lp: OnePole::new(curves::PATH_LPF_HZ, os),
+            hp1: OnePole::new(curves::HPF1_HZ, sample_rate),
+            hp2: OnePole::new(curves::HPF2_HZ, sample_rate),
             wheel: 0.0,
             bend: 0.0,
             bend_smooth: 0.0,
             sustain: false,
             decim: Decimator::new(),
-            dc_x: 0.0,
-            dc_y: 0.0,
             mix: [0.0; BLOCK * OS],
             wm: [0.0; BLOCK * OS],
             nz: [0.0; BLOCK * OS],
@@ -104,6 +141,7 @@ impl Synth {
         for (i, v) in p.values.iter().enumerate() {
             self.target.values[i] = PARAMS[i].sanitize(*v);
         }
+        self.was_unison = self.target.on(P::Unison);
     }
 
     /// Sets parameters with no smoothing (offline renders start exactly on the patch).
@@ -121,35 +159,26 @@ impl Synth {
         self.voices.iter().filter(|v| v.active()).count()
     }
 
-    fn voice_count(&self) -> usize {
-        VOICE_COUNT_VALUES[self
-            .target
-            .index(P::VoiceCount)
-            .min(VOICE_COUNT_VALUES.len() - 1)]
-        .min(MAX_VOICES)
+    /// The pitch each voice is at (for tests and displays).
+    pub fn voice_notes(&self) -> [Option<u8>; VOICES] {
+        std::array::from_fn(|i| self.voices[i].active().then_some(self.voices[i].note))
+    }
+
+    /// Each voice's current pitch, semitones (for tests and displays).
+    pub fn voice_pitches(&self) -> [f32; VOICES] {
+        std::array::from_fn(|i| self.voices[i].pitch)
     }
 
     fn glide_on(&self) -> bool {
-        self.target.get(P::Glide) > 0.0
+        curves::glide_s(self.target.get(P::Glide)) > 0.0
     }
 
     pub fn event(&mut self, e: Event) {
         match e {
             Event::NoteOn { note, vel: 0 } => self.note_off(note),
-            Event::NoteOn { note, vel } => self.note_on(note, vel as f32 / 127.0),
+            Event::NoteOn { note, .. } => self.note_on(note),
             Event::NoteOff { note } => self.note_off(note),
-            Event::Param { p, value } => {
-                self.target.set(p, value);
-                if p == P::VoiceCount {
-                    let n = self.voice_count();
-                    self.stamp += 1;
-                    for v in self.voices[n..].iter_mut() {
-                        if v.gate {
-                            v.release(self.stamp);
-                        }
-                    }
-                }
-            }
+            Event::Param { p, value } => self.target.set(p, value),
             Event::PitchBend(b) => self.bend = b.clamp(-1.0, 1.0),
             Event::ModWheel(w) => self.wheel = w.clamp(0.0, 1.0),
             Event::Sustain(on) => {
@@ -166,9 +195,10 @@ impl Synth {
             Event::AllNotesOff => {
                 self.held_len = 0;
                 self.unison_note = None;
+                self.rr = 0;
                 self.stamp += 1;
                 for v in self.voices.iter_mut() {
-                    if v.gate {
+                    if v.gate || v.sustained {
                         v.release(self.stamp);
                     }
                 }
@@ -176,6 +206,7 @@ impl Synth {
             Event::AllSoundOff => {
                 self.held_len = 0;
                 self.unison_note = None;
+                self.rr = 0;
                 for v in self.voices.iter_mut() {
                     v.kill();
                 }
@@ -198,59 +229,82 @@ impl Synth {
         }
     }
 
-    fn unison_pick(&self) -> Option<u8> {
-        let h = &self.held[..self.held_len];
-        match self.target.index(P::UnisonPriority) {
-            1 => h.iter().copied().min(),
-            2 => h.iter().copied().max(),
-            _ => h.last().copied(),
+    /// Where a new note glides from: the previous note, if glide is on (and with Legato, only
+    /// when a key is still held).
+    fn glide_from(&self, overlapping: bool) -> Option<f32> {
+        if !self.glide_on() || (self.target.on(P::Legato) && !overlapping) {
+            return None;
         }
+        self.last_note.map(|n| n as f32)
     }
 
-    fn note_on(&mut self, note: u8, vel: f32) {
+    fn note_on(&mut self, note: u8) {
         self.stamp += 1;
+        let overlapping = self.held_len > 0;
         self.hold(note);
+        let from = self.glide_from(overlapping);
         if self.target.on(P::Unison) {
-            self.unison_update(Some(vel));
+            let stamp = self.stamp;
+            for v in self.voices.iter_mut() {
+                v.start(note, stamp, from);
+            }
+            self.unison_note = Some(note);
+            self.last_note = Some(note);
             return;
         }
-        let n = self.voice_count();
-        let glide = self.glide_on();
         let stamp = self.stamp;
-        let vs = &mut self.voices[..n];
-        // The same key again: retrigger its voice.
-        let idx = vs
-            .iter()
-            .position(|v| v.note == note && (v.gate || v.sustained))
-            // A free voice: the one released longest ago (idle voices first).
-            .or_else(|| {
-                vs.iter()
-                    .enumerate()
-                    .filter(|(_, v)| !v.gate && !v.sustained)
-                    .min_by_key(|(_, v)| (v.active(), v.released))
-                    .map(|(i, _)| i)
-            })
-            // Otherwise steal the oldest note.
-            .or_else(|| {
-                vs.iter()
-                    .enumerate()
-                    .min_by_key(|(_, v)| v.started)
-                    .map(|(i, _)| i)
-            });
-        if let Some(i) = idx {
-            vs[i].start(note, vel, stamp, glide);
-        }
+        let vs = &mut self.voices;
+        let idx = if let Some(i) = vs.iter().position(|v| v.note == note && (v.gate || v.sustained)) {
+            // The same key again while it sounds: retrigger its voice.
+            i
+        } else if let Some(i) = vs.iter().position(|v| v.note == note && !v.gate && !v.sustained && v.active()) {
+            // Its previous voice is free (releasing): back to it, without advancing the rotation.
+            i
+        } else if let Some(i) = (0..VOICES).map(|o| (self.rr + o) % VOICES).find(|&i| !vs[i].gate && !vs[i].sustained) {
+            // Round-robin over free voices.
+            self.rr = (i + 1) % VOICES;
+            i
+        } else {
+            // All held: steal the oldest.
+            let i = (0..VOICES).min_by_key(|&i| vs[i].started).unwrap_or(0);
+            self.rr = (i + 1) % VOICES;
+            i
+        };
+        vs[idx].start(note, stamp, from);
+        self.last_note = Some(note);
     }
 
     fn note_off(&mut self, note: u8) {
         self.stamp += 1;
         self.unhold(note);
-        if self.target.on(P::Unison) {
-            self.unison_update(None);
-            return;
-        }
         let stamp = self.stamp;
         let sustain = self.sustain;
+        if self.target.on(P::Unison) {
+            match self.held[..self.held_len].last().copied() {
+                // Last-note priority with return to keys still held.
+                Some(back) if self.unison_note == Some(note) => {
+                    let glide = self.glide_on();
+                    for v in self.voices.iter_mut() {
+                        v.retarget(back, glide);
+                    }
+                    self.unison_note = Some(back);
+                    self.last_note = Some(back);
+                }
+                Some(_) => {}
+                None => {
+                    self.unison_note = None;
+                    for v in self.voices.iter_mut().filter(|v| v.gate) {
+                        if sustain {
+                            v.gate = false;
+                            v.sustained = true;
+                        } else {
+                            v.release(stamp);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         for v in self.voices.iter_mut() {
             if v.gate && v.note == note {
                 if sustain {
@@ -258,48 +312,6 @@ impl Synth {
                     v.sustained = true;
                 } else {
                     v.release(stamp);
-                }
-            }
-        }
-    }
-
-    /// Puts every unison voice on the priority note. `vel` is a new key's velocity.
-    fn unison_update(&mut self, vel: Option<f32>) {
-        let n = self.voice_count();
-        let glide = self.glide_on();
-        let stamp = self.stamp;
-        let spread = curves::lerp_table(
-            curves::UNISON_DETUNE_CENTS,
-            self.target.get(P::UnisonDetune),
-        ) * 0.01;
-        match self.unison_pick() {
-            Some(note) => {
-                let retrigger = vel.is_some() || self.unison_note.is_none();
-                let vel = vel.unwrap_or(self.voices[0].vel);
-                for (i, v) in self.voices[..n].iter_mut().enumerate() {
-                    v.detune = if n > 1 {
-                        (i as f32 / (n - 1) as f32 - 0.5) * spread
-                    } else {
-                        0.0
-                    };
-                    if retrigger && self.unison_note != Some(note) || !v.gate {
-                        v.start(note, vel, stamp, glide);
-                    } else {
-                        v.retarget(note, glide);
-                    }
-                }
-                self.unison_note = Some(note);
-            }
-            None => {
-                self.unison_note = None;
-                let sustain = self.sustain;
-                for v in self.voices[..n].iter_mut().filter(|v| v.gate) {
-                    if sustain {
-                        v.gate = false;
-                        v.sustained = true;
-                    } else {
-                        v.release(stamp);
-                    }
                 }
             }
         }
@@ -324,46 +336,38 @@ impl Synth {
         self.bend_smooth += (self.bend - self.bend_smooth) * c;
         let p = &self.smooth;
         let os_sr = self.sr * OS as f32;
-        let a_duty = curves::pw_duty(p.get(P::OscAPw));
-        let b_duty = curves::pw_duty(p.get(P::OscBPw));
-        let sw = |q: P| if p.on(q) { 1.0 } else { 0.0 };
+        let (sa, pa, _) = curves::combo_weights(p.on(P::OscASaw), p.on(P::OscAPulse), false);
+        let (sb, pb, tb) = curves::combo_weights(p.on(P::OscBSaw), p.on(P::OscBPulse), p.on(P::OscBTri));
+        let a_low = curves::pw_low(p.get(P::OscAPw));
+        let b_low = curves::pw_low(p.get(P::OscBPw));
         let glide_s = curves::glide_s(p.get(P::Glide));
-        let glide = if glide_s <= 0.0 {
-            1.0
-        } else {
-            crate::env::coef_for(glide_s, os_sr)
-        };
-        let bend_range = BEND_RANGE_VALUES[p.index(P::BendRange).min(BEND_RANGE_VALUES.len() - 1)];
+        let glide_rate = if glide_s <= 0.0 { f32::INFINITY } else { 12.0 / (glide_s * os_sr) };
+        let bend_range = curves::bend_semis(p.step(P::BendRange));
+        let tune = 12.0 * (curves::tune_hz(p.get(P::Tune)) / 440.0).log2();
         Ctl {
             os_sr,
             a_semis: curves::osc_semis(p.get(P::OscAFreq)),
-            a_shape: Shape {
-                saw: sw(P::OscASaw),
-                pulse: sw(P::OscAPulse),
-                tri: 0.0,
-                duty: a_duty,
-            },
+            a_shape: Shape { saw: sa * curves::SAW_AMP, pulse: pa * curves::PULSE_AMP, tri: 0.0, duty: a_low },
             sync: p.on(P::OscASync),
             b_semis: curves::osc_semis(p.get(P::OscBFreq)) + curves::fine_semis(p.get(P::OscBFine)),
             b_shape: Shape {
-                saw: sw(P::OscBSaw),
-                pulse: sw(P::OscBPulse),
-                tri: sw(P::OscBTri),
-                duty: b_duty,
+                saw: sb * curves::SAW_AMP,
+                pulse: pb * curves::PULSE_AMP,
+                tri: tb * curves::TRI_AMP,
+                duty: b_low,
             },
+            b_mod_shape: Shape { saw: sb, pulse: pb, tri: tb, duty: b_low },
             b_low: p.on(P::OscBLowFreq),
             b_kbd: p.on(P::OscBKbd),
             mix_a: curves::mix_gain(p.get(P::MixOscA)),
             mix_b: curves::mix_gain(p.get(P::MixOscB)),
-            mix_n: curves::mix_gain(p.get(P::MixNoise)),
+            mix_n: curves::noise_gain(p.get(P::MixNoise)) * NOISE_CAL * (os_sr / 96000.0).sqrt(),
             cutoff_oct: curves::cutoff_hz(p.get(P::FilterCutoff)).log2(),
-            k: curves::resonance_k(p.get(P::FilterRes)),
-            fenv_oct: curves::lerp_table(curves::FILTER_ENV_OCT, p.get(P::FilterEnvAmt)),
-            kbd_track: p.index(P::FilterKbd) as f32 * 0.5,
-            vel_oct: curves::lerp_table(curves::FILTER_VEL_OCT, p.get(P::FilterVel)),
-            amp_vel: p.get(P::AmpVel),
-            pm_fenv: p.get(P::PmodFenv),
-            pm_oscb: p.get(P::PmodOscB),
+            res_display: 10.0 * p.get(P::FilterRes),
+            env_oct: curves::ENV_OCT_PER_UNIT * 10.0 * p.get(P::FilterEnvAmt),
+            kbd_track: p.on(P::FilterKbd),
+            pm_env: 10.0 * p.get(P::PmodFenv),
+            pm_b: 10.0 * p.get(P::PmodOscB),
             pm_freq_a: p.on(P::PmodFreqA),
             pm_pw_a: p.on(P::PmodPwA),
             pm_filter: p.on(P::PmodFilter),
@@ -372,10 +376,19 @@ impl Synth {
             wm_pw_a: p.on(P::WmodPwA),
             wm_pw_b: p.on(P::WmodPwB),
             wm_filter: p.on(P::WmodFilter),
-            glide,
-            pitch_offset: (p.get(P::Tune) * 2.0 - 1.0) * curves::TUNE_SEMIS
-                + self.bend_smooth * bend_range,
-            vintage: p.get(P::Vintage),
+            glide_rate,
+            pitch_offset: tune + self.bend_smooth * bend_range,
+            unison: p.on(P::Unison),
+            detune_display: curves::detune_display(p.get(P::UnisonDetune)),
+            disp: [
+                curves::disp_pitch(p.get(P::DispPitch)),
+                p.get(P::DispPw),
+                curves::disp_cutoff(p.get(P::DispCutoff)),
+                p.get(P::DispRes),
+                p.get(P::DispEnv),
+                p.get(P::DispMod),
+                p.get(P::DispLevel),
+            ],
             fenv: [
                 curves::attack_s(p.get(P::FenvAttack)),
                 curves::decay_s(p.get(P::FenvDecay)),
@@ -398,7 +411,7 @@ impl Synth {
         }
     }
 
-    /// Renders into every channel of an interleaved buffer.
+    /// Renders into every channel of an interleaved buffer (the output is mono).
     pub fn render_interleaved(&mut self, out: &mut [f32], channels: usize) {
         let channels = channels.max(1);
         let mut mono = [0.0f32; BLOCK];
@@ -414,59 +427,48 @@ impl Synth {
     fn render_block(&mut self, out: &mut [f32]) {
         let n = out.len().min(BLOCK);
         let os_n = n * OS;
-        let c = self.controls();
         let unison = self.target.on(P::Unison);
         if unison != self.was_unison {
             self.was_unison = unison;
             self.event(Event::AllNotesOff);
-            for v in self.voices.iter_mut() {
-                v.detune = 0.0;
-            }
         }
+        let c = self.controls();
 
-        // Global LFO and noise, then the wheel-mod blend.
+        // Shared LFO and noise, then the wheel-mod blend.
         let p = &self.smooth;
         let lfo_inc = curves::lfo_hz(p.get(P::LfoFreq)) / c.os_sr;
-        let shape = LfoShape {
-            saw: p.on(P::LfoSaw),
-            tri: p.on(P::LfoTri),
-            square: p.on(P::LfoSquare),
-        };
+        let shape = LfoShape { ramp: p.on(P::LfoSaw), tri: p.on(P::LfoTri), square: p.on(P::LfoSquare) };
         let blend = p.get(P::WmodMix);
-        let depth = (self.wheel + p.get(P::WmodAmount)).min(1.0);
+        let depth = self.wheel;
         for i in 0..os_n {
-            let nz = self.noise.next();
-            self.nz[i] = nz;
+            let raw = self.noise.next();
+            self.nz[i] = self.noise_lp.lp(raw);
             let l = self.lfo.step(lfo_inc, shape);
-            self.wm[i] = ((1.0 - blend) * l + blend * nz) * depth;
+            self.wm[i] = ((1.0 - blend) * l + blend * raw * curves::WMOD_NOISE_STD) * depth;
         }
 
-        let release_on = p.on(P::Release);
         let volume = curves::volume_gain(p.get(P::Volume));
         let mix = &mut self.mix[..os_n];
         mix.fill(0.0);
         for v in self.voices.iter_mut() {
             if v.active() {
-                v.prepare(&c, release_on, curves::RELEASE_OFF_S);
+                v.prepare(&c);
                 v.render(&c, &self.wm[..os_n], &self.nz[..os_n], mix);
             }
         }
+        for x in mix.iter_mut() {
+            *x = self.path_lp.lp(*x);
+        }
 
-        // Decimate, block DC (about 5 Hz), set the level.
-        let r = 1.0 - 2.0 * std::f32::consts::PI * 5.0 / self.sr;
+        // Decimate, the two DC-blocking high-passes, master volume.
         let mut peak = self.peak;
         for (i, o) in out[..n].iter_mut().enumerate() {
             let x = self.decim.process(self.mix[2 * i], self.mix[2 * i + 1]);
-            let y = x - self.dc_x + r * self.dc_y;
-            self.dc_x = x;
-            self.dc_y = y;
-            let s = y * volume * OUTPUT_GAIN;
+            let y = self.hp2.hp(self.hp1.hp(x));
+            let s = y * volume;
             peak = peak.max(s.abs());
             *o = s;
         }
         self.peak = peak;
     }
 }
-
-/// Headroom: one voice at full mixer and open filter peaks near -12 dBFS.
-pub const OUTPUT_GAIN: f32 = 0.7;

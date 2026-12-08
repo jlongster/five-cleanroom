@@ -13,7 +13,8 @@ pub struct Shape {
     pub saw: f32,
     pub pulse: f32,
     pub tri: f32,
-    /// Pulse duty, 0..1 (0.5 is square). Clamped away from 0 and 1.
+    /// The fraction of the cycle the pulse is low after the reset (0.5 is square). At 1 or more
+    /// the pulse stays low (silent once DC is blocked).
     pub duty: f32,
 }
 
@@ -21,7 +22,7 @@ impl Shape {
     #[inline]
     fn value(&self, p: f32) -> f32 {
         let saw = 2.0 * p - 1.0;
-        let pulse = if p < self.duty { 1.0 } else { -1.0 };
+        let pulse = if p < self.duty { -1.0 } else { 1.0 };
         let tri = 4.0 * (p - 0.5).abs() - 1.0;
         self.saw * saw + self.pulse * pulse + self.tri * tri
     }
@@ -45,10 +46,7 @@ pub struct Osc {
 
 impl Osc {
     pub fn new(phase: f32) -> Osc {
-        Osc {
-            phase: phase.rem_euclid(1.0),
-            ..Default::default()
-        }
+        Osc { phase: phase.rem_euclid(1.0), ..Default::default() }
     }
 
     pub fn phase(&self) -> f32 {
@@ -79,11 +77,7 @@ impl Osc {
             let end = p + inc * (t1 - t);
             let seg_end = end.min(1.0);
             // Edges inside (p, seg_end], in order.
-            let (e1, e2) = if s.duty <= 0.5 {
-                (s.duty, 0.5)
-            } else {
-                (0.5, s.duty)
-            };
+            let (e1, e2) = if s.duty <= 0.5 { (s.duty, 0.5) } else { (0.5, s.duty) };
             for (i, e) in [e1, e2].into_iter().enumerate() {
                 if i == 1 && e == e1 {
                     continue;
@@ -92,7 +86,7 @@ impl Osc {
                     let te = t + (e - p) / inc;
                     let a = 1.0 - te;
                     if e == s.duty {
-                        self.event(a, -2.0 * s.pulse, 0.0);
+                        self.event(a, 2.0 * s.pulse, 0.0);
                     }
                     if e == 0.5 {
                         self.event(a, 0.0, 8.0 * s.tri * inc);
@@ -105,7 +99,7 @@ impl Osc {
             }
             let te = t + (1.0 - p) / inc;
             let a = 1.0 - te;
-            self.event(a, -2.0 * s.saw + 2.0 * s.pulse, -8.0 * s.tri * inc);
+            self.event(a, -2.0 * s.saw - 2.0 * s.pulse, -8.0 * s.tri * inc);
             wrapped = Some(a);
             t = te;
             p = 0.0;
@@ -123,9 +117,10 @@ impl Osc {
     #[inline]
     pub fn step(&mut self, s: &Shape, inc: f32, sync: Option<f32>) -> (f32, Option<f32>) {
         let inc = inc.clamp(1e-7, 0.5);
-        let s = Shape {
-            duty: s.duty.clamp(MIN_DUTY, 1.0 - MIN_DUTY),
-            ..*s
+        let (s, dc) = if s.duty >= 1.0 - MIN_DUTY {
+            (Shape { pulse: 0.0, duty: 0.5, ..*s }, -s.pulse)
+        } else {
+            (Shape { duty: s.duty.max(MIN_DUTY), ..*s }, 0.0)
         };
         let wrapped = match sync {
             Some(a) => {
@@ -141,7 +136,7 @@ impl Osc {
             None => self.advance(&s, inc, 0.0, 1.0),
         };
         let out = self.held + self.held_corr;
-        self.held = s.value(self.phase);
+        self.held = s.value(self.phase) + dc;
         self.held_corr = self.next_corr;
         self.next_corr = 0.0;
         (out, wrapped)
@@ -185,16 +180,7 @@ mod tests {
 
     #[test]
     fn saw_is_bounded_and_zero_mean() {
-        let x = render(
-            Shape {
-                saw: 1.0,
-                duty: 0.5,
-                ..Default::default()
-            },
-            440.0,
-            48000.0,
-            48000,
-        );
+        let x = render(Shape { saw: 1.0, duty: 0.5, ..Default::default() }, 440.0, 48000.0, 48000);
         let mean: f32 = x.iter().sum::<f32>() / x.len() as f32;
         assert!(mean.abs() < 0.01, "mean {mean}");
         assert!(x.iter().all(|v| v.abs() < 1.2));
@@ -204,16 +190,7 @@ mod tests {
     fn blep_saw_aliases_far_less_than_naive() {
         let sr = 48000.0;
         let f0 = 2637.0;
-        let x = render(
-            Shape {
-                saw: 1.0,
-                duty: 0.5,
-                ..Default::default()
-            },
-            f0,
-            sr,
-            4096,
-        );
+        let x = render(Shape { saw: 1.0, duty: 0.5, ..Default::default() }, f0, sr, 4096);
         let mut p = 0.0f32;
         let naive: Vec<f32> = (0..4096)
             .map(|_| {
@@ -227,37 +204,20 @@ mod tests {
     }
 
     #[test]
-    fn pulse_duty_sets_the_mean() {
-        let x = render(
-            Shape {
-                pulse: 1.0,
-                duty: 0.25,
-                ..Default::default()
-            },
-            100.0,
-            48000.0,
-            48000,
-        );
+    fn pulse_width_is_the_low_fraction() {
+        let x = render(Shape { pulse: 1.0, duty: 0.25, ..Default::default() }, 100.0, 48000.0, 48000);
         let mean: f32 = x.iter().sum::<f32>() / x.len() as f32;
-        assert!((mean - (-0.5)).abs() < 0.01, "mean {mean}");
+        assert!((mean - 0.5).abs() < 0.01, "mean {mean}");
+        // Low right after the reset.
+        assert!(x[10] < 0.0 && x[300] > 0.0);
+        let silent = render(Shape { pulse: 1.0, duty: 1.0, ..Default::default() }, 100.0, 48000.0, 4800);
+        assert!(silent[2..].iter().all(|v| (*v + 1.0).abs() < 1e-6));
     }
 
     #[test]
     fn triangle_is_continuous() {
-        let x = render(
-            Shape {
-                tri: 1.0,
-                duty: 0.5,
-                ..Default::default()
-            },
-            1000.0,
-            48000.0,
-            4800,
-        );
-        let max_step = x[2..]
-            .windows(2)
-            .map(|w| (w[1] - w[0]).abs())
-            .fold(0.0, f32::max);
+        let x = render(Shape { tri: 1.0, duty: 0.5, ..Default::default() }, 1000.0, 48000.0, 4800);
+        let max_step = x[2..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
         assert!(max_step < 4.0 * 1000.0 / 48000.0 * 1.2, "step {max_step}");
     }
 
@@ -266,11 +226,7 @@ mod tests {
         let sr = 48000.0;
         let mut m = Osc::new(0.0);
         let mut s = Osc::new(0.0);
-        let sh = Shape {
-            saw: 1.0,
-            duty: 0.5,
-            ..Default::default()
-        };
+        let sh = Shape { saw: 1.0, duty: 0.5, ..Default::default() };
         let mut phases = Vec::new();
         for _ in 0..4800 {
             let (_, w) = m.step(&sh, 100.0 / sr, None);

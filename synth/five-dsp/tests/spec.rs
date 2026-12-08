@@ -1,0 +1,566 @@
+//! Checks against the spec's measured tables (spec/*.md). Each test names its source.
+
+use five_dsp::{Event, P, Params, Synth};
+
+const SR: f32 = 48000.0;
+
+fn synth(f: impl FnOnce(&mut Params)) -> Synth {
+    let mut p = Params::spec_init();
+    f(&mut p);
+    let mut s = Synth::new(SR);
+    s.set_params_now(&p);
+    s
+}
+
+fn render(s: &mut Synth, secs: f32) -> Vec<f32> {
+    let mut v = vec![0.0; (secs * SR) as usize];
+    s.render(&mut v);
+    v
+}
+
+fn play(f: impl FnOnce(&mut Params), note: u8, secs: f32) -> Vec<f32> {
+    let mut s = synth(f);
+    s.event(Event::NoteOn { note, vel: 100 });
+    render(&mut s, secs)
+}
+
+/// Frequency from interpolated rising zero crossings.
+fn freq(x: &[f32]) -> f32 {
+    let mut t = Vec::new();
+    for i in 1..x.len() {
+        if x[i - 1] < 0.0 && x[i] >= 0.0 {
+            t.push(i as f32 - 1.0 + x[i - 1] / (x[i - 1] - x[i]));
+        }
+    }
+    (t.len() - 1) as f32 * SR / (t[t.len() - 1] - t[0])
+}
+
+fn rms(x: &[f32]) -> f32 {
+    (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt() as f32
+}
+
+fn db(x: f32) -> f32 {
+    20.0 * x.log10()
+}
+
+fn close(got: f32, want: f32, tol: f32, what: &str) {
+    assert!((got - want).abs() <= tol, "{what}: got {got}, spec {want} (±{tol})");
+}
+
+fn tail(x: &[f32], secs: f32) -> &[f32] {
+    &x[x.len() - (secs * SR) as usize..]
+}
+
+// --- signal_flow.md: levels ---
+
+#[test]
+fn one_saw_voice_level_at_c2_c4_c6() {
+    for (note, want) in [(36u8, 0.347f32), (60, 0.340), (84, 0.302)] {
+        let x = play(|_| {}, note, 1.5);
+        close(rms(tail(&x, 1.0)), want, want * 0.04, &format!("RMS at note {note}"));
+    }
+}
+
+#[test]
+fn master_volume_display_is_the_gain() {
+    let full = rms(tail(&play(|_| {}, 60, 1.0), 0.5));
+    for (k, want) in [(0.5f32, -10.9f32), (0.75, -3.51), (0.452, -13.1)] {
+        let x = play(|p| p.set(P::Volume, k), 60, 1.0);
+        close(db(rms(tail(&x, 0.5)) / full), want, 0.15, &format!("volume knob {k}"));
+    }
+}
+
+// --- oscillators.md ---
+
+#[test]
+fn c4_sounds_with_the_measured_tracking_error() {
+    // 262.108 Hz instead of 261.626 Hz.
+    let x = play(
+        |p| {
+            p.set(P::OscASaw, 0.0);
+            p.set(P::OscAPulse, 1.0);
+        },
+        60,
+        2.0,
+    );
+    close(freq(tail(&x, 1.5)), 262.108, 0.05, "C4 Hz");
+}
+
+#[test]
+fn frequency_knob_semitones_fine_and_master_tune() {
+    let pulse = |p: &mut Params| {
+        p.set(P::OscASaw, 0.0);
+        p.set(P::OscAPulse, 1.0);
+    };
+    let base = freq(tail(&play(pulse, 48, 2.0), 1.5));
+    let up = freq(tail(
+        &play(
+            |p| {
+                pulse(p);
+                p.set(P::OscAFreq, 36.0 / 60.0);
+            },
+            48,
+            2.0,
+        ),
+        1.5,
+    ));
+    // +12 st; the tracking error at the higher pitch differs (+1.29 → +3.19 cents).
+    close(1200.0 * (up / base).log2(), 1201.9, 0.3, "+12 st in cents");
+    let tuned = freq(tail(
+        &play(
+            |p| {
+                pulse(p);
+                p.set(P::Tune, 1.0);
+            },
+            48,
+            2.0,
+        ),
+        1.5,
+    ));
+    close(tuned / base, 480.0 / 440.0, 2e-4, "master tune 480 Hz");
+    // Osc B fine: ±60.12 cents at the ends.
+    let b = |fine: f32| {
+        freq(tail(
+            &play(
+                |p| {
+                    p.set(P::MixOscA, 0.0);
+                    p.set(P::MixOscB, 1.0);
+                    p.set(P::OscBPulse, 1.0);
+                    p.set(P::OscBFine, fine);
+                },
+                48,
+                2.0,
+            ),
+            1.5,
+        ))
+    };
+    close(1200.0 * (b(1.0) / b(0.5)).log2(), 60.12, 0.2, "fine +");
+}
+
+#[test]
+fn osc_b_keyboard_off_and_lo_freq() {
+    let b = |f: &dyn Fn(&mut Params), note: u8, secs: f32| {
+        let x = play(
+            |p| {
+                p.set(P::MixOscA, 0.0);
+                p.set(P::MixOscB, 1.0);
+                p.set(P::OscBPulse, 1.0);
+                f(p);
+            },
+            note,
+            secs,
+        );
+        freq(tail(&x, secs - 0.5))
+    };
+    close(b(&|p| p.set(P::OscBKbd, 0.0), 72, 2.0), 92.17, 0.1, "keyboard off");
+    close(b(&|p| p.set(P::OscBLowFreq, 1.0), 72, 4.0), 16.34, 0.05, "Lo-Freq note 72");
+}
+
+#[test]
+fn sync_output_period_is_osc_b() {
+    let x = play(
+        |p| {
+            p.set(P::OscASaw, 0.0);
+            p.set(P::OscAPulse, 1.0);
+            p.set(P::OscASync, 1.0);
+            p.set(P::OscAFreq, 31.0 / 60.0);
+        },
+        48,
+        2.0,
+    );
+    // Note 48 = 130.81 Hz nominal, +1.29 cents.
+    close(freq(tail(&x, 1.5)), 130.91, 0.1, "synced period");
+}
+
+#[test]
+fn bare_waveform_amplitudes() {
+    // h1 amplitudes: saw 0.388, pulse 50 % 0.484, triangle 0.377 (−8.23, −6.25, −8.46 dB).
+    let h1 = |x: &[f32], f: f32| {
+        let (mut re, mut im) = (0.0f64, 0.0f64);
+        for (i, v) in x.iter().enumerate() {
+            let ph = 2.0 * std::f64::consts::PI * f as f64 * i as f64 / SR as f64;
+            re += *v as f64 * ph.cos();
+            im += *v as f64 * ph.sin();
+        }
+        (2.0 * (re * re + im * im).sqrt() / x.len() as f64) as f32
+    };
+    let f = 262.108;
+    let n = (SR / f * 200.0).round() as usize;
+    let saw = play(|_| {}, 60, 1.5);
+    close(db(h1(&saw[saw.len() - n..], f)), -8.23, 0.15, "saw h1 dB");
+    let pulse = play(
+        |p| {
+            p.set(P::OscASaw, 0.0);
+            p.set(P::OscAPulse, 1.0);
+            p.set(P::OscAPw, 0.48 / 0.98);
+        },
+        60,
+        1.5,
+    );
+    close(db(h1(&pulse[pulse.len() - n..], f)), -6.25, 0.15, "pulse h1 dB");
+}
+
+// --- mixer.md ---
+
+#[test]
+fn osc_levels_are_linear_and_noise_follows_its_taper() {
+    let full = rms(tail(&play(|_| {}, 48, 1.0), 0.5));
+    let half = rms(tail(&play(|p| p.set(P::MixOscA, 0.5), 48, 1.0), 0.5));
+    close(db(half / full), -6.02, 0.05, "Osc A level 5");
+    let noise = |k: f32| {
+        rms(tail(
+            &play(
+                |p| {
+                    p.set(P::MixOscA, 0.0);
+                    p.set(P::MixNoise, k);
+                },
+                60,
+                2.0,
+            ),
+            1.5,
+        ))
+    };
+    let n10 = noise(1.0);
+    close(n10, 0.152, 0.008, "noise RMS at level 10");
+    close(db(noise(0.5) / n10), -11.10, 0.3, "noise level 5");
+}
+
+// --- filter.md ---
+
+fn self_osc(f: impl FnOnce(&mut Params), note: u8) -> (f32, f32) {
+    let x = play(
+        |p| {
+            p.set(P::MixOscA, 0.0);
+            p.set(P::FilterRes, 1.0);
+            f(p);
+        },
+        note,
+        2.0,
+    );
+    let t = tail(&x, 1.0);
+    (freq(t), rms(t))
+}
+
+#[test]
+fn cutoff_knob_is_the_self_oscillation_frequency() {
+    for (k, hz) in [(0.3f32, 53.15f32), (0.5, 207.10), (0.7, 806.61), (0.9, 3141.3), (1.0, 6204.7)] {
+        let (f, _) = self_osc(|p| p.set(P::FilterCutoff, k), 60);
+        close(f, hz, hz * 0.01, &format!("self-osc Hz at knob {k}"));
+    }
+}
+
+#[test]
+fn self_oscillation_level_grows_with_resonance() {
+    for (res, want) in [(0.7f32, 0.162f32), (0.8, 0.458), (1.0, 0.740)] {
+        let (_, r) = self_osc(
+            |p| {
+                p.set(P::FilterCutoff, 0.7);
+                p.set(P::FilterRes, res);
+            },
+            60,
+        );
+        close(r, want, want * 0.12, &format!("self-osc RMS at resonance {}", res * 10.0));
+    }
+    // Below the threshold (6.8): nothing.
+    let x = play(
+        |p| {
+            p.set(P::MixOscA, 0.0);
+            p.set(P::FilterRes, 0.68);
+        },
+        60,
+        1.0,
+    );
+    assert!(rms(tail(&x, 0.5)) < 1e-4);
+}
+
+#[test]
+fn key_follow_is_one_octave_per_octave_from_note_36() {
+    for (note, hz) in [(36u8, 408.7f32), (60, 1635.5), (72, 3272.0)] {
+        let (f, _) = self_osc(
+            |p| {
+                p.set(P::FilterCutoff, 0.6);
+                p.set(P::FilterKbd, 1.0);
+            },
+            note,
+        );
+        close(f, hz, hz * 0.01, &format!("key follow at note {note}"));
+    }
+}
+
+#[test]
+fn env_amount_adds_1_1135_octaves_per_unit() {
+    for (amt, hz) in [(0.1f32, 114.98f32), (0.3, 537.93), (0.5, 2515.5)] {
+        let (f, _) = self_osc(
+            |p| {
+                p.set(P::FilterCutoff, 0.3);
+                p.set(P::FilterEnvAmt, amt);
+            },
+            60,
+        );
+        close(f, hz, hz * 0.015, &format!("env amount {}", amt * 10.0));
+    }
+}
+
+/// Average Hann-windowed power at `f` over 4096-sample segments.
+fn band_power(x: &[f32], f: f32) -> f64 {
+    let n = 4096;
+    let mut total = 0.0;
+    let mut count = 0;
+    for seg in x.chunks_exact(n) {
+        let (mut re, mut im) = (0.0f64, 0.0f64);
+        for (i, v) in seg.iter().enumerate() {
+            let w = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos();
+            let ph = 2.0 * std::f64::consts::PI * f as f64 * i as f64 / SR as f64;
+            re += *v as f64 * w * ph.cos();
+            im += *v as f64 * w * ph.sin();
+        }
+        total += re * re + im * im;
+        count += 1;
+    }
+    total / count as f64
+}
+
+#[test]
+fn response_at_high_cutoffs_matches_the_measured_table() {
+    // data/filter_response_res0.csv, dB relative to fully open, resonance 0.
+    let noise = |knob: f32, open: bool| {
+        let x = play(
+            |p| {
+                p.set(P::MixOscA, 0.0);
+                p.set(P::MixNoise, 1.0);
+                p.set(P::FilterCutoff, knob);
+                if open {
+                    p.set(P::FilterKbd, 1.0);
+                    p.set(P::FilterCutoff, 1.0);
+                }
+            },
+            if open { 127 } else { 60 },
+            4.0,
+        );
+        x[(0.5 * SR) as usize..].to_vec()
+    };
+    let open = noise(1.0, true);
+    let rows: [(f32, [(f32, f32); 5]); 2] = [
+        (1.0, [(1000.0, -0.1), (3000.0, -2.4), (5000.0, -6.1), (8000.0, -12.8), (10000.0, -17.6)]),
+        (0.9, [(1500.0, -3.2), (2000.0, -4.8), (3000.0, -9.7), (5000.0, -19.5), (8000.0, -32.2)]),
+    ];
+    for (knob, points) in rows {
+        let x = noise(knob, false);
+        for (f, want) in points {
+            let got = 10.0 * (band_power(&x, f) / band_power(&open, f)).log10() as f32;
+            close(got, want, 1.0, &format!("knob {knob} at {f} Hz"));
+        }
+    }
+}
+
+#[test]
+fn resonance_display_maps_to_the_measured_feedback() {
+    use five_dsp::curves::resonance_k;
+    for (d, k) in [(1.0f32, 0.73f32), (3.0, 2.05), (5.0, 3.15), (6.5, 3.89)] {
+        close(resonance_k(d), k, 0.01, &format!("k at {d}"));
+    }
+}
+
+// --- envelopes.md ---
+
+fn amp_env(f: impl FnOnce(&mut Params), gate: f32, secs: f32) -> Vec<f32> {
+    // A triangle on Osc B at a high pitch as the carrier; envelope by 2-cycle peak tracking.
+    let mut s = synth(|p| {
+        p.set(P::MixOscA, 0.0);
+        p.set(P::MixOscB, 1.0);
+        p.set(P::OscBTri, 1.0);
+        p.set(P::FilterKbd, 1.0);
+        f(p);
+    });
+    s.event(Event::NoteOn { note: 96, vel: 100 });
+    let mut x = render(&mut s, gate);
+    s.event(Event::NoteOff { note: 96 });
+    x.extend(render(&mut s, secs - gate));
+    let w = (SR / 2093.0 * 2.0) as usize;
+    (0..x.len()).map(|i| x[i.saturating_sub(w)..=i].iter().fold(0.0f32, |m, v| m.max(v.abs()))).collect()
+}
+
+fn first_at(e: &[f32], from: usize, pred: impl Fn(f32) -> bool) -> f32 {
+    (from..e.len()).find(|&i| pred(e[i])).unwrap() as f32 / SR
+}
+
+#[test]
+fn attack_reaches_the_peak_at_the_display_time() {
+    for (k, ta) in [(0.5f32, 0.357f32), (0.6, 1.21)] {
+        let e = amp_env(|p| p.set(P::AenvAttack, k), 3.0, 3.0);
+        let peak = e[(2.5 * SR) as usize];
+        let t99 = first_at(&e, 0, |v| v >= 0.99 * peak);
+        let want = ta * 0.9862; // 99 % of the way, from the attack law
+        close(t99, want, want * 0.03, &format!("attack knob {k}"));
+    }
+}
+
+#[test]
+fn release_times_to_minus_20_and_minus_60_db() {
+    for (k, t20, t60) in [(0.5f32, 0.0832f32, 0.1775f32), (0.6, 0.2808, 0.6019)] {
+        let e = amp_env(|p| p.set(P::AenvRelease, k), 0.5, 2.0);
+        let gate = (0.5 * SR) as usize;
+        let top = e[gate - 10];
+        let a = first_at(&e, gate, |v| v <= top * 0.1) - 0.5;
+        let b = first_at(&e, gate, |v| v <= top * 0.001) - 0.5;
+        close(a, t20, t20 * 0.04 + 0.001, &format!("release {k} to −20 dB"));
+        close(b, t60, t60 * 0.04 + 0.001, &format!("release {k} to −60 dB"));
+    }
+}
+
+#[test]
+fn sustain_is_linear_gain() {
+    let full = rms(tail(&play(|_| {}, 60, 1.0), 0.5));
+    let half = rms(tail(&play(|p| p.set(P::AenvSustain, 0.5), 60, 1.0), 0.5));
+    close(half / full, 0.5, 0.005, "sustain 0.5");
+}
+
+// --- modulation.md ---
+
+#[test]
+fn poly_mod_filter_env_to_osc_a_pitch() {
+    let pulse = |p: &mut Params| {
+        p.set(P::OscASaw, 0.0);
+        p.set(P::OscAPulse, 1.0);
+    };
+    let base = freq(tail(&play(pulse, 48, 2.0), 1.0));
+    let modded = freq(tail(
+        &play(
+            |p| {
+                pulse(p);
+                p.set(P::PmodFenv, 0.1);
+                p.set(P::PmodFreqA, 1.0);
+            },
+            48,
+            2.0,
+        ),
+        1.0,
+    ));
+    // +3.663 st (and the tracking error moves with the pitch, ≈ +0.6 cents more).
+    close(12.0 * (modded / base).log2(), 3.669, 0.03, "poly-mod env amount 1");
+}
+
+#[test]
+fn lfo_rate_display_table() {
+    use five_dsp::curves::lfo_hz;
+    for (k, hz) in [(0.0f32, 0.015f32), (0.5, 0.894), (0.8, 7.39), (1.0, 30.0)] {
+        close(lfo_hz(k), hz, hz * 0.005, &format!("LFO knob {k}"));
+    }
+}
+
+// --- voices.md ---
+
+#[test]
+fn free_voices_rotate_and_a_key_returns_to_its_free_voice() {
+    let mut s = synth(|p| p.set(P::AenvRelease, 0.6));
+    let mut seq = Vec::new();
+    for n in [60u8, 62, 64, 66, 67, 69, 71, 72] {
+        s.event(Event::NoteOn { note: n, vel: 100 });
+        render(&mut s, 0.01);
+        seq.push(s.voice_notes().iter().position(|v| *v == Some(n)).unwrap());
+        s.event(Event::NoteOff { note: n });
+        render(&mut s, 0.01);
+    }
+    assert_eq!(seq, [0, 1, 2, 3, 4, 0, 1, 2]);
+    // 72 was on voice 2; again: back to voice 2 without advancing.
+    s.event(Event::NoteOn { note: 72, vel: 100 });
+    render(&mut s, 0.01);
+    assert_eq!(s.voice_notes()[2], Some(72));
+    s.event(Event::NoteOn { note: 40, vel: 100 });
+    render(&mut s, 0.01);
+    assert_eq!(s.voice_notes()[3], Some(40));
+}
+
+#[test]
+fn stealing_takes_a_releasing_voice_before_the_oldest_held() {
+    let mut s = synth(|p| p.set(P::AenvRelease, 0.8));
+    for n in [60u8, 62, 64, 66, 67] {
+        s.event(Event::NoteOn { note: n, vel: 100 });
+        render(&mut s, 0.01);
+    }
+    s.event(Event::NoteOff { note: 64 });
+    render(&mut s, 0.01);
+    s.event(Event::NoteOn { note: 70, vel: 100 });
+    render(&mut s, 0.01);
+    let v = s.voice_notes();
+    assert!(v.contains(&Some(60)) && v.contains(&Some(70)) && !v.contains(&Some(64)), "{v:?}");
+    s.event(Event::NoteOn { note: 72, vel: 100 });
+    render(&mut s, 0.01);
+    assert!(!s.voice_notes().contains(&Some(60)), "the oldest held note is stolen");
+}
+
+#[test]
+fn unison_is_last_note_priority_with_return() {
+    let mut s = synth(|p| p.set(P::Unison, 1.0));
+    render(&mut s, 0.01);
+    let note = |s: &Synth| s.voice_notes()[0];
+    s.event(Event::NoteOn { note: 60, vel: 100 });
+    s.event(Event::NoteOn { note: 64, vel: 100 });
+    render(&mut s, 0.01);
+    assert_eq!(note(&s), Some(64));
+    assert_eq!(s.active_voices(), 5);
+    s.event(Event::NoteOn { note: 55, vel: 100 });
+    s.event(Event::NoteOff { note: 55 });
+    render(&mut s, 0.01);
+    assert_eq!(note(&s), Some(64));
+    s.event(Event::NoteOff { note: 64 });
+    render(&mut s, 0.01);
+    assert_eq!(note(&s), Some(60));
+}
+
+#[test]
+fn glide_is_constant_rate_seconds_per_octave() {
+    // Display 0.727 s (knob 0.8): 12 st takes 0.727 s, halfway at half the time.
+    let mut s = synth(|p| p.set(P::Glide, 0.8));
+    s.event(Event::NoteOn { note: 48, vel: 100 });
+    render(&mut s, 0.1);
+    s.event(Event::NoteOff { note: 48 });
+    s.event(Event::NoteOn { note: 60, vel: 100 });
+    let v = s.voice_notes().iter().position(|n| *n == Some(60)).unwrap();
+    render(&mut s, 0.3635);
+    close(s.voice_pitches()[v], 54.0, 0.05, "halfway");
+    render(&mut s, 0.37);
+    close(s.voice_pitches()[v], 60.0, 1e-3, "arrived");
+}
+
+#[test]
+fn legato_glides_only_between_overlapping_notes() {
+    let mut s = synth(|p| {
+        p.set(P::Glide, 0.8);
+        p.set(P::Legato, 1.0);
+    });
+    s.event(Event::NoteOn { note: 48, vel: 100 });
+    render(&mut s, 0.1);
+    s.event(Event::NoteOff { note: 48 });
+    s.event(Event::NoteOn { note: 60, vel: 100 });
+    render(&mut s, 0.01);
+    let v = s.voice_notes().iter().position(|n| *n == Some(60)).unwrap();
+    close(s.voice_pitches()[v], 60.0, 1e-3, "separated: jumps");
+    s.event(Event::NoteOn { note: 72, vel: 100 });
+    render(&mut s, 0.1);
+    let v = s.voice_notes().iter().position(|n| *n == Some(72)).unwrap();
+    assert!(s.voice_pitches()[v] < 63.0, "overlapping: glides");
+}
+
+#[test]
+fn bend_shifts_by_the_range() {
+    let pulse = |p: &mut Params| {
+        p.set(P::OscASaw, 0.0);
+        p.set(P::OscAPulse, 1.0);
+    };
+    let base = freq(tail(&play(pulse, 60, 1.5), 1.0));
+    let mut s = synth(pulse);
+    s.event(Event::PitchBend(1.0));
+    s.event(Event::NoteOn { note: 60, vel: 100 });
+    let x = render(&mut s, 1.5);
+    // Range 2 st by default; the tracking error at the bent pitch is a little higher.
+    close(12.0 * (freq(tail(&x, 1.0)) / base).log2(), 2.007, 0.02, "bend +2");
+}
+#[test]
+#[ignore]
+fn debug_self_osc() {
+    for k in [0.1f32, 0.2, 0.3, 0.4, 0.5, 0.7, 0.9, 1.0] {
+        let (f, r) = self_osc(|p| p.set(P::FilterCutoff, k), 60);
+        println!("knob {k}: {f} Hz (nominal {}) rms {r}", five_dsp::curves::cutoff_hz(k));
+    }
+}

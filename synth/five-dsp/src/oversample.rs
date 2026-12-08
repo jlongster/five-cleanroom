@@ -37,11 +37,7 @@ impl Decimator {
         let mut sum = 0.0;
         for (i, c) in coef.iter_mut().enumerate() {
             let n = i as f64 - m;
-            let sinc = if n == 0.0 {
-                0.5
-            } else {
-                (std::f64::consts::PI * n / 2.0).sin() / (std::f64::consts::PI * n)
-            };
+            let sinc = if n == 0.0 { 0.5 } else { (std::f64::consts::PI * n / 2.0).sin() / (std::f64::consts::PI * n) };
             let r = n / m;
             let w = bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / bessel_i0(beta);
             *c = (sinc * w) as f32;
@@ -50,22 +46,14 @@ impl Decimator {
         for c in coef.iter_mut() {
             *c /= sum as f32;
         }
-        Decimator {
-            coef,
-            buf: [0.0; 2 * TAPS],
-            pos: 0,
-        }
+        Decimator { coef, buf: [0.0; 2 * TAPS], pos: 0 }
     }
 
     #[inline]
     fn push(&mut self, x: f32) {
         self.buf[self.pos] = x;
         self.buf[self.pos + TAPS] = x;
-        self.pos = if self.pos + 1 == TAPS {
-            0
-        } else {
-            self.pos + 1
-        };
+        self.pos = if self.pos + 1 == TAPS { 0 } else { self.pos + 1 };
     }
 
     /// Takes two input samples and gives one output sample.

@@ -1,13 +1,9 @@
 //! One voice: two oscillators, noise, mixer, ladder filter, two envelopes and the poly-mod
-//! routing, run at the oversampled rate.
+//! routing, run at the oversampled rate (spec/signal_flow.md).
 
-use crate::curves::{
-    KBD_OFF_NOTE, LOW_FREQ_SEMIS, PMOD_FILTER_OCT, PMOD_FREQ_SEMIS, PMOD_PW, TRACK_REF_NOTE,
-    WMOD_FILTER_OCT, WMOD_FREQ_SEMIS, WMOD_PW,
-};
+use crate::curves as c;
 use crate::env::Env;
-use crate::filter::Ladder;
-use crate::lfo::Noise;
+use crate::filter::{Ladder, OSC_K};
 use crate::osc::{Osc, Shape};
 
 /// Per-block controls in physical units, shared by every voice.
@@ -19,20 +15,22 @@ pub struct Ctl {
     pub sync: bool,
     pub b_semis: f32,
     pub b_shape: Shape,
+    /// Osc B with each waveform at ±1, the Poly-Mod source.
+    pub b_mod_shape: Shape,
     pub b_low: bool,
     pub b_kbd: bool,
     pub mix_a: f32,
     pub mix_b: f32,
     pub mix_n: f32,
-    /// log2 of the cutoff in Hz at the tracking reference note.
+    /// log2 of the cutoff knob's Hz.
     pub cutoff_oct: f32,
-    pub k: f32,
-    pub fenv_oct: f32,
-    pub kbd_track: f32,
-    pub vel_oct: f32,
-    pub amp_vel: f32,
-    pub pm_fenv: f32,
-    pub pm_oscb: f32,
+    pub res_display: f32,
+    /// Octaves at full filter envelope.
+    pub env_oct: f32,
+    pub kbd_track: bool,
+    /// Poly-Mod amounts, display units 0 … 10.
+    pub pm_env: f32,
+    pub pm_b: f32,
     pub pm_freq_a: bool,
     pub pm_pw_a: bool,
     pub pm_filter: bool,
@@ -41,47 +39,44 @@ pub struct Ctl {
     pub wm_pw_a: bool,
     pub wm_pw_b: bool,
     pub wm_filter: bool,
-    /// Per-sample pitch smoothing toward the target note (1 = no glide).
-    pub glide: f32,
+    /// Glide speed in semitones per sample (infinite = none).
+    pub glide_rate: f32,
     /// Tune plus pitch bend, semitones.
     pub pitch_offset: f32,
-    pub vintage: f32,
-    /// Envelope times in seconds: filter (a, d, r), amp (a, d, r), and sustains.
+    pub unison: bool,
+    pub detune_display: f32,
+    /// Dispersion displays: pitch, pw, cutoff, resonance, env, mod, level.
+    pub disp: [f32; 7],
+    /// Envelope times in seconds and sustain: (a, d, s, r).
     pub fenv: [f32; 4],
     pub aenv: [f32; 4],
 }
 
-/// A voice's fixed analog spread, from its seed (each in -1..1).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Slop {
-    pub pitch_a: f32,
-    pub pitch_b: f32,
-    pub cutoff: f32,
-    pub env: f32,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Voice {
+    /// Which of the five voices this is (picks its dispersion offsets).
+    pub index: usize,
     pub note: u8,
     pub gate: bool,
     /// Held by the sustain pedal after its key came up.
     pub sustained: bool,
-    pub vel: f32,
     pub started: u64,
     pub released: u64,
     /// Current and target pitch in semitones (MIDI note numbers).
     pub pitch: f32,
     pub target: f32,
-    /// Unison offset in semitones.
-    pub detune: f32,
-    pub slop: Slop,
     osc_a: Osc,
     osc_b: Osc,
+    osc_b_mod: Osc,
     filt: Ladder,
     pub fenv: Env,
     pub aenv: Env,
-    ob_last: f32,
-    fresh: bool,
+    ob_mod_last: f32,
+    /// A new note: nudge a self-oscillating filter so it starts at once.
+    kick: bool,
+    // Per-block values.
+    off_a: f32,
+    off_b: f32,
 }
 
 #[inline]
@@ -89,47 +84,36 @@ fn note_hz(n: f32) -> f32 {
     440.0 * ((n - 69.0) * (1.0 / 12.0)).exp2()
 }
 
+/// The steady self-oscillation peak at the filter output is about 0.603·sat (feedback 4.4, tanh).
+const SAT_PER_PEAK: f32 = 1.0 / 0.603;
+pub const SELF_OSC_CAL: f32 = 0.943;
+
 impl Voice {
-    pub fn new(seed: u32) -> Voice {
-        let mut r = Noise::new(seed.wrapping_mul(2_654_435_761).wrapping_add(12345));
-        for _ in 0..4 {
-            r.next_u32();
-        }
-        let slop = Slop {
-            pitch_a: r.next(),
-            pitch_b: r.next(),
-            cutoff: r.next(),
-            env: r.next(),
-        };
-        Voice {
-            slop,
-            osc_a: Osc::new(r.next() * 0.5 + 0.5),
-            osc_b: Osc::new(r.next() * 0.5 + 0.5),
-            fresh: true,
-            ..Default::default()
-        }
+    pub fn new(index: usize) -> Voice {
+        // Free-running oscillators start at different phases per voice.
+        let pa = (index as f32 * 0.37 + 0.11).fract();
+        let pb = (index as f32 * 0.61 + 0.29).fract();
+        Voice { index, osc_a: Osc::new(pa), osc_b: Osc::new(pb), osc_b_mod: Osc::new(pb), ..Default::default() }
     }
 
     pub fn active(&self) -> bool {
         self.aenv.active()
     }
 
-    pub fn start(&mut self, note: u8, vel: f32, stamp: u64, glide: bool) {
+    /// Gate on at `note`, gliding from `from` if given.
+    pub fn start(&mut self, note: u8, stamp: u64, from: Option<f32>) {
         self.note = note;
         self.target = note as f32;
-        if !glide || self.fresh {
-            self.pitch = self.target;
-        }
-        self.fresh = false;
-        self.vel = vel;
+        self.pitch = from.unwrap_or(self.target);
         self.gate = true;
         self.sustained = false;
         self.started = stamp;
+        self.kick = true;
         self.fenv.gate_on();
         self.aenv.gate_on();
     }
 
-    /// Moves to a new note without retriggering the envelopes (legato).
+    /// Moves to a new note without retriggering the envelopes.
     pub fn retarget(&mut self, note: u8, glide: bool) {
         self.note = note;
         self.target = note as f32;
@@ -154,83 +138,121 @@ impl Voice {
         self.filt.reset();
     }
 
-    /// Sets the envelopes from the block's times, with this voice's spread.
-    pub fn prepare(&mut self, c: &Ctl, release_on: bool, release_off_s: f32) {
-        let s = 1.0 + self.slop.env * c.vintage * crate::curves::VINTAGE_ENV;
-        let rel = |r: f32| if release_on { r * s } else { release_off_s };
+    /// Per-block setup: envelope times with this voice's spread, and pitch offsets.
+    pub fn prepare(&mut self, c: &Ctl) {
+        let i = self.index % c::VOICES;
+        let s = (1.0 + c::DISP_ENV[i] * c.disp[4]).max(0.05);
         let [fa, fd, fs, fr] = c.fenv;
         let [aa, ad, as_, ar] = c.aenv;
-        self.fenv.set(fa * s, fd * s, fs, rel(fr), c.os_sr);
-        self.aenv.set(aa * s, ad * s, as_, rel(ar), c.os_sr);
+        self.fenv.set(fa * s, fd * s, fs, fr * s, c.os_sr);
+        self.aenv.set(aa * s, ad * s, as_, ar * s, c.os_sr);
+        let uni = if c.unison { c::UNISON_CENTS[i] * c.detune_display * 0.01 } else { 0.0 };
+        let base = c.pitch_offset + uni;
+        let a = base + c.a_semis + c::DISP_PITCH_A_CENTS[i] * c.disp[0] * 0.01;
+        let b = base + c.b_semis + c::DISP_PITCH_B_CENTS[i] * c.disp[0] * 0.01
+            - if c.b_low { c::LOW_FREQ_SEMIS } else { 0.0 };
+        let b_note = if c.b_kbd { self.pitch } else { c::KBD_OFF_NOTE };
+        // The tracking error follows the sounding pitch (ignoring fast modulation).
+        let b_err = c::tracking_error_semis(b_note + b);
+        self.off_a = a + c::tracking_error_semis(self.pitch + a);
+        self.off_b = b + b_err;
     }
 
     /// Adds this voice's output to `out` (oversampled), with `wm` the wheel-mod signal already
-    /// scaled by the wheel and `noise` the shared noise source.
+    /// scaled by the wheel (triangle-peak units) and `noise` the shared noise source.
     pub fn render(&mut self, c: &Ctl, wm: &[f32], noise: &[f32], out: &mut [f32]) {
         if !self.active() {
             return;
         }
+        let i = self.index % c::VOICES;
         let inv_sr = 1.0 / c.os_sr;
-        let cents = c.vintage * crate::curves::VINTAGE_CENTS * 0.01;
-        let off_a = c.pitch_offset + self.detune + self.slop.pitch_a * cents + c.a_semis;
-        let off_b = c.pitch_offset + self.detune + self.slop.pitch_b * cents + c.b_semis
-            - if c.b_low { LOW_FREQ_SEMIS } else { 0.0 };
-        let cut_base = c.cutoff_oct
-            + self.slop.cutoff * c.vintage * crate::curves::VINTAGE_CUTOFF_OCT
-            + c.vel_oct * self.vel;
-        let amp = 1.0 - c.amp_vel * (1.0 - self.vel);
-        for i in 0..out.len() {
-            self.pitch += (self.target - self.pitch) * c.glide;
+        let mod_scale = 1.0 + c::DISP_MOD[i] * c.disp[5];
+        let level = 1.0 + c::DISP_LEVEL[i] * c.disp[6];
+        let pw_off = -c::DISP_PW_HIGH[i] * c.disp[1];
+        let cut_base = c.cutoff_oct + c::DISP_CUTOFF_CENTS[i] * c.disp[2] / 1200.0;
+        let res = (c.res_display + c::DISP_RES[i] * c.disp[3]).clamp(0.0, 10.0);
+        let self_osc = res >= c::SELF_OSC_DISPLAY;
+        let (k_lin, sat) = if self_osc {
+            let rms = c::lerp_table(c::SELF_OSC_RMS, res);
+            (OSC_K, rms * std::f32::consts::SQRT_2 * SAT_PER_PEAK * SELF_OSC_CAL)
+        } else {
+            (c::resonance_k(res), 0.0)
+        };
+        let osc_blend = 1.0 - (k_lin / 4.0).min(1.0);
+        let b_mod = c.pm_b > 0.0;
+        for n in 0..out.len() {
+            if self.pitch != self.target {
+                let d = self.target - self.pitch;
+                self.pitch = if d.abs() <= c.glide_rate { self.target } else { self.pitch + c.glide_rate * d.signum() };
+            }
             let fe = self.fenv.step();
             let ae = self.aenv.step();
-            let w = wm[i];
-            let pm = c.pm_fenv * fe + c.pm_oscb * self.ob_last;
+            let w = wm[n] * mod_scale;
+            let pe = c.pm_env * fe;
+            let pb = c.pm_b * self.ob_mod_last;
 
-            let mut b_note = if c.b_kbd { self.pitch } else { KBD_OFF_NOTE } + off_b;
+            let mut b_note = if c.b_kbd { self.pitch } else { c::KBD_OFF_NOTE } + self.off_b;
             let mut b_shape = c.b_shape;
+            b_shape.duty += pw_off;
             if c.wm_freq_b {
-                b_note += w * WMOD_FREQ_SEMIS;
+                b_note += w * c::WMOD_FREQ_SEMIS;
             }
             if c.wm_pw_b {
-                b_shape.duty += w * WMOD_PW;
+                b_shape.duty += w * c::WMOD_PW;
             }
-            let (ob, wrap) = self.osc_b.step(&b_shape, note_hz(b_note) * inv_sr, None);
+            let inc_b = note_hz(b_note) * inv_sr;
+            let (ob, wrap) = self.osc_b.step(&b_shape, inc_b, None);
+            if b_mod {
+                let mut ms = c.b_mod_shape;
+                ms.duty = b_shape.duty;
+                self.ob_mod_last = self.osc_b_mod.step(&ms, inc_b, None).0;
+            }
 
-            let mut a_note = self.pitch + off_a;
+            let mut a_note = self.pitch + self.off_a;
             let mut a_shape = c.a_shape;
+            a_shape.duty += pw_off;
             if c.pm_freq_a {
-                a_note += pm * PMOD_FREQ_SEMIS;
+                a_note += pe * c::PMOD_ENV_SEMIS + pb * c::PMOD_B_SEMIS;
             }
             if c.pm_pw_a {
-                a_shape.duty += pm * PMOD_PW;
+                a_shape.duty += pe * c::PMOD_ENV_PW + pb * c::PMOD_B_PW;
             }
             if c.wm_freq_a {
-                a_note += w * WMOD_FREQ_SEMIS;
+                a_note += w * c::WMOD_FREQ_SEMIS;
             }
             if c.wm_pw_a {
-                a_shape.duty += w * WMOD_PW;
+                a_shape.duty += w * c::WMOD_PW;
             }
-            let (oa, _) = self.osc_a.step(
-                &a_shape,
-                note_hz(a_note) * inv_sr,
-                if c.sync { wrap } else { None },
-            );
-            self.ob_last = ob;
+            a_shape.duty = a_shape.duty.max(0.0);
+            let (oa, _) = self.osc_a.step(&a_shape, note_hz(a_note) * inv_sr, if c.sync { wrap } else { None });
 
-            let mix = oa * c.mix_a + ob * c.mix_b + noise[i] * c.mix_n;
+            let mix = oa * c.mix_a + ob * c.mix_b + noise[n] * c.mix_n;
+            if self.kick {
+                if self_osc {
+                    self.filt.excite(0.05 * sat);
+                }
+                self.kick = false;
+            }
 
-            let mut cut = cut_base
-                + c.fenv_oct * fe
-                + c.kbd_track * (self.pitch - TRACK_REF_NOTE) * (1.0 / 12.0);
+            let mut cut = cut_base + c.env_oct * fe;
+            if c.kbd_track {
+                cut += (self.pitch - c::TRACK_REF_NOTE) * (1.0 / 12.0);
+            }
             if c.pm_filter {
-                cut += pm * PMOD_FILTER_OCT;
+                let b_oct = if pb >= 0.0 { c::PMOD_B_OCT_UP } else { c::PMOD_B_OCT_DOWN };
+                cut += pe * c::PMOD_ENV_OCT + pb * b_oct;
             }
             if c.wm_filter {
-                cut += w * WMOD_FILTER_OCT;
+                cut += w * c::WMOD_FILTER_OCT;
             }
-            self.filt.set(cut.clamp(2.0, 15.5).exp2(), c.k, c.os_sr);
-            let y = self.filt.process(mix * 0.5);
-            out[i] += y * ae * amp;
+            let mut fc = cut.clamp(1.0, 16.0).exp2();
+            if fc > 200.0 && osc_blend > 0.0 {
+                // Self-oscillation stays at the nominal cutoff; the response below it is wider.
+                fc *= 1.0 + (c::lerp_table(c::FC_WARP, fc) - 1.0) * osc_blend;
+            }
+            self.filt.set(fc, k_lin, sat, c.os_sr);
+            let y = self.filt.process(mix);
+            out[n] += y * ae * level;
         }
     }
 }

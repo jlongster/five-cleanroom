@@ -5,7 +5,9 @@
 //! five-render PATCH NOTES -o out.wav [--sr 48000] [--tail 2] [--bits 32f|24|16] [--set id=value]...
 //! ```
 //!
-//! PATCH is a patch JSON file, or `init` for the default patch. NOTES is a file or an inline
+//! PATCH is a patch JSON file, `init` for the default patch, or `spec-init` for the spec's
+//! measurement init patch (spec/README.md: the default with master volume at 0 dB). Patch files
+//! and `--set` take Five's ids or the reference's host ids (spec/parameters.md). NOTES is a file or an inline
 //! string, either JSON or lines of text:
 //!
 //! ```text
@@ -70,7 +72,7 @@ struct Args {
     sets: Vec<(P, f32)>,
 }
 
-const USAGE: &str = "usage: five-render PATCH|init NOTES -o out.wav [--sr 48000] [--tail 2] [--bits 32f|24|16] [--set id=value]...";
+const USAGE: &str = "usage: five-render PATCH|init|spec-init NOTES -o out.wav [--sr 48000] [--tail 2] [--bits 32f|24|16] [--set id=value]...";
 
 fn parse_args() -> Result<Args, String> {
     let mut a = std::env::args().skip(1);
@@ -99,15 +101,7 @@ fn parse_args() -> Result<Args, String> {
     }
     let notes = pos.pop().unwrap();
     let patch = pos.pop().unwrap();
-    Ok(Args {
-        patch,
-        notes,
-        out: out.ok_or(USAGE)?,
-        sr,
-        tail,
-        bits,
-        sets,
-    })
+    Ok(Args { patch, notes, out: out.ok_or(USAGE)?, sr, tail, bits, sets })
 }
 
 fn parse_text(s: &str) -> Result<NoteList, String> {
@@ -120,10 +114,7 @@ fn parse_text(s: &str) -> Result<NoteList, String> {
         let w: Vec<&str> = line.split_whitespace().collect();
         let err = |m: &str| format!("note line {}: {m}: {line}", i + 1);
         let num = |j: usize| -> Result<f64, String> {
-            w.get(j)
-                .ok_or_else(|| err("too short"))?
-                .parse::<f64>()
-                .map_err(|e| err(&e.to_string()))
+            w.get(j).ok_or_else(|| err("too short"))?.parse::<f64>().map_err(|e| err(&e.to_string()))
         };
         let t = num(0)?;
         match w.get(1).copied() {
@@ -154,21 +145,11 @@ fn parse_text(s: &str) -> Result<NoteList, String> {
                 sustain: None,
                 value: 0.0,
             }),
-            Some("sustain") => l.events.push(Ctl {
-                t,
-                param: None,
-                wheel: None,
-                bend: None,
-                sustain: Some(num(2)? > 0.5),
-                value: 0.0,
-            }),
+            Some("sustain") => {
+                l.events.push(Ctl { t, param: None, wheel: None, bend: None, sustain: Some(num(2)? > 0.5), value: 0.0 })
+            }
             Some("length") => l.length = Some(num(2)?),
-            _ => l.notes.push(Note {
-                t,
-                note: num(1)? as u8,
-                vel: num(2)? as u8,
-                dur: num(3)?,
-            }),
+            _ => l.notes.push(Note { t, note: num(1)? as u8, vel: num(2)? as u8, dur: num(3)? }),
         }
     }
     Ok(l)
@@ -178,6 +159,8 @@ fn run() -> Result<(), String> {
     let args = parse_args()?;
     let mut patch = if args.patch == "init" {
         Patch::default()
+    } else if args.patch == "spec-init" {
+        Patch { name: "Spec init".into(), params: five_dsp::Params::spec_init() }
     } else {
         let s = std::fs::read_to_string(&args.patch).map_err(|e| format!("{}: {e}", args.patch))?;
         Patch::from_json(&s).map_err(|e| format!("{}: {e}", args.patch))?
@@ -198,23 +181,13 @@ fn run() -> Result<(), String> {
     let mut end = 0.0f64;
     for n in &list.notes {
         // Order within a sample: offs before params before ons, so a repeated note retriggers.
-        events.push((
-            at(n.t),
-            2,
-            Event::NoteOn {
-                note: n.note,
-                vel: n.vel.max(1),
-            },
-        ));
+        events.push((at(n.t), 2, Event::NoteOn { note: n.note, vel: n.vel.max(1) }));
         events.push((at(n.t + n.dur), 0, Event::NoteOff { note: n.note }));
         end = end.max(n.t + n.dur);
     }
     for c in &list.events {
         let e = if let Some(id) = &c.param {
-            Event::Param {
-                p: P::from_id(id).ok_or(format!("unknown parameter {id}"))?,
-                value: c.value,
-            }
+            Event::Param { p: P::from_id(id).ok_or(format!("unknown parameter {id}"))?, value: c.value }
         } else if let Some(w) = c.wheel {
             Event::ModWheel(w)
         } else if let Some(b) = c.bend {
@@ -248,17 +221,12 @@ fn run() -> Result<(), String> {
         pos = stop;
     }
 
-    let spec = |bits, fmt| hound::WavSpec {
-        channels: 1,
-        sample_rate: args.sr,
-        bits_per_sample: bits,
-        sample_format: fmt,
-    };
+    let spec =
+        |bits, fmt| hound::WavSpec { channels: 1, sample_rate: args.sr, bits_per_sample: bits, sample_format: fmt };
     let werr = |e: hound::Error| format!("{}: {e}", args.out);
     match args.bits.as_str() {
         "32f" | "32" => {
-            let mut w = hound::WavWriter::create(&args.out, spec(32, hound::SampleFormat::Float))
-                .map_err(werr)?;
+            let mut w = hound::WavWriter::create(&args.out, spec(32, hound::SampleFormat::Float)).map_err(werr)?;
             for s in &out {
                 w.write_sample(*s).map_err(werr)?;
             }
@@ -267,11 +235,9 @@ fn run() -> Result<(), String> {
         "24" | "16" => {
             let b: u16 = args.bits.parse().unwrap();
             let max = ((1i64 << (b - 1)) - 1) as f32;
-            let mut w = hound::WavWriter::create(&args.out, spec(b, hound::SampleFormat::Int))
-                .map_err(werr)?;
+            let mut w = hound::WavWriter::create(&args.out, spec(b, hound::SampleFormat::Int)).map_err(werr)?;
             for s in &out {
-                w.write_sample((s.clamp(-1.0, 1.0) * max).round() as i32)
-                    .map_err(werr)?;
+                w.write_sample((s.clamp(-1.0, 1.0) * max).round() as i32).map_err(werr)?;
             }
             w.finalize().map_err(werr)?;
         }

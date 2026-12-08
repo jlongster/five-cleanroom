@@ -31,24 +31,23 @@ impl Render {
             self.synth.event(e);
         }
         let n = n.min(self.scratch.len());
-        self.synth
-            .render_interleaved(&mut self.scratch[..n], self.channels);
+        self.synth.render_interleaved(&mut self.scratch[..n], self.channels);
         for x in self.scratch[..n].iter_mut() {
             *x = limit(*x);
         }
         let p = self.synth.take_peak();
         let old = f32::from_bits(self.peak.load(Ordering::Relaxed));
         self.peak.store(old.max(p).to_bits(), Ordering::Relaxed);
-        self.voices
-            .store(self.synth.active_voices(), Ordering::Relaxed);
+        self.voices.store(self.synth.active_voices(), Ordering::Relaxed);
         &self.scratch[..n]
     }
 }
 
-/// A soft knee above -2 dBFS so a full chord saturates instead of wrapping in the DAC.
+/// The reference has no limiter (spec/signal_flow.md); this soft knee only acts above −0.4 dBFS,
+/// where the device would otherwise hard-clip.
 #[inline]
 fn limit(x: f32) -> f32 {
-    const KNEE: f32 = 0.8;
+    const KNEE: f32 = 0.95;
     let a = x.abs();
     if a <= KNEE {
         x
@@ -79,13 +78,8 @@ pub struct Audio {
 impl Audio {
     pub fn start(initial: &five_dsp::Params) -> Result<Audio, String> {
         let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or("no audio output device")?;
-        let name = device
-            .description()
-            .map(|d| d.name().to_string())
-            .unwrap_or_else(|_| "Output".into());
+        let device = host.default_output_device().ok_or("no audio output device")?;
+        let name = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "Output".into());
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let format = supported.sample_format();
         let config: cpal::StreamConfig = supported.into();
@@ -168,16 +162,10 @@ pub fn parse_midi(msg: &[u8]) -> Option<(Event, Option<MidiUi>)> {
     let d1 = msg.get(1).copied().unwrap_or(0);
     let d2 = msg.get(2).copied().unwrap_or(0);
     Some(match status & 0xf0 {
-        0x90 if d2 > 0 => (
-            Event::NoteOn { note: d1, vel: d2 },
-            Some(MidiUi::Note(d1, true)),
-        ),
+        0x90 if d2 > 0 => (Event::NoteOn { note: d1, vel: d2 }, Some(MidiUi::Note(d1, true))),
         0x80 | 0x90 => (Event::NoteOff { note: d1 }, Some(MidiUi::Note(d1, false))),
         0xb0 => match d1 {
-            1 => (
-                Event::ModWheel(d2 as f32 / 127.0),
-                Some(MidiUi::Wheel(d2 as f32 / 127.0)),
-            ),
+            1 => (Event::ModWheel(d2 as f32 / 127.0), Some(MidiUi::Wheel(d2 as f32 / 127.0))),
             64 => (Event::Sustain(d2 >= 64), None),
             120 => (Event::AllSoundOff, None),
             123 => (Event::AllNotesOff, None),
@@ -232,10 +220,7 @@ impl Midi {
                 names.push(name);
             }
         }
-        Ok(Midi {
-            _conns: conns,
-            ports: names,
-        })
+        Ok(Midi { _conns: conns, ports: names })
     }
 }
 
@@ -245,23 +230,11 @@ mod tests {
 
     #[test]
     fn parses_the_messages_five_uses() {
-        assert!(matches!(
-            parse_midi(&[0x90, 60, 100]),
-            Some((Event::NoteOn { note: 60, vel: 100 }, _))
-        ));
-        assert!(matches!(
-            parse_midi(&[0x90, 60, 0]),
-            Some((Event::NoteOff { note: 60 }, _))
-        ));
-        assert!(matches!(
-            parse_midi(&[0x83, 61, 0]),
-            Some((Event::NoteOff { note: 61 }, _))
-        ));
+        assert!(matches!(parse_midi(&[0x90, 60, 100]), Some((Event::NoteOn { note: 60, vel: 100 }, _))));
+        assert!(matches!(parse_midi(&[0x90, 60, 0]), Some((Event::NoteOff { note: 60 }, _))));
+        assert!(matches!(parse_midi(&[0x83, 61, 0]), Some((Event::NoteOff { note: 61 }, _))));
         assert!(matches!(parse_midi(&[0xe0, 0, 64]), Some((Event::PitchBend(b), _)) if b == 0.0));
-        assert!(matches!(
-            parse_midi(&[0xb0, 64, 127]),
-            Some((Event::Sustain(true), _))
-        ));
+        assert!(matches!(parse_midi(&[0xb0, 64, 127]), Some((Event::Sustain(true), _))));
         assert!(parse_midi(&[0xf8]).is_none());
     }
 }

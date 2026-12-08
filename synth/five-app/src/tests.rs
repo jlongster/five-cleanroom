@@ -2,11 +2,8 @@ use super::*;
 use rune::{Env, Runtime};
 
 fn rt() -> Runtime<App> {
-    let env = Env {
-        system_dark: true,
-        scale: 2.0,
-    };
-    let mut rt = Runtime::new(App::new(), ui::view, (1350.0, 740.0), env);
+    let env = Env { system_dark: true, scale: 2.0 };
+    let mut rt = Runtime::new(App::new(), ui::view, (1350.0, 680.0), env);
     rt.frame(0.0);
     rt
 }
