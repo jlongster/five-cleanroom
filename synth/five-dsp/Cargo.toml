@@ -1,0 +1,15 @@
+[package]
+name = "five-dsp"
+description = "Five's DSP: voices, oscillators, filter, envelopes. No UI, real-time safe."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["patch"]
+# Patch JSON (de)serialisation. Off the audio path.
+patch = ["dep:serde", "dep:serde_json"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }

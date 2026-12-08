@@ -1,0 +1,157 @@
+//! Five's factory patches, written for this instrument.
+
+use five_dsp::{P, Params, Patch};
+
+fn patch(name: &str, set: &[(P, f32)]) -> Patch {
+    let mut params = Params::default();
+    for &(p, v) in set {
+        params.set(p, v);
+    }
+    Patch {
+        name: name.into(),
+        params,
+    }
+}
+
+pub fn factory() -> Vec<Patch> {
+    use P::*;
+    vec![
+        patch("Init", &[]),
+        patch(
+            "Warm Brass",
+            &[
+                (OscASaw, 1.0),
+                (OscBSaw, 1.0),
+                (OscBFine, 0.53),
+                (MixOscA, 0.9),
+                (MixOscB, 0.85),
+                (FilterCutoff, 0.42),
+                (FilterRes, 0.12),
+                (FilterEnvAmt, 0.45),
+                (FilterKbd, 1.0),
+                (FenvAttack, 0.38),
+                (FenvDecay, 0.5),
+                (FenvSustain, 0.55),
+                (FenvRelease, 0.35),
+                (AenvAttack, 0.22),
+                (AenvDecay, 0.5),
+                (AenvSustain, 0.9),
+                (AenvRelease, 0.38),
+            ],
+        ),
+        patch(
+            "Glass Strings",
+            &[
+                (OscAPulse, 1.0),
+                (OscASaw, 0.0),
+                (OscAPw, 0.3),
+                (OscBSaw, 1.0),
+                (OscBFine, 0.56),
+                (MixOscA, 0.8),
+                (MixOscB, 0.8),
+                (FilterCutoff, 0.62),
+                (FilterRes, 0.08),
+                (FilterEnvAmt, 0.15),
+                (FenvAttack, 0.55),
+                (FenvSustain, 0.6),
+                (AenvAttack, 0.55),
+                (AenvSustain, 1.0),
+                (AenvRelease, 0.6),
+                (WmodPwA, 1.0),
+                (WmodFreqA, 0.0),
+                (WmodFreqB, 0.0),
+                (WmodAmount, 0.35),
+                (LfoFreq, 0.35),
+                (Vintage, 0.35),
+            ],
+        ),
+        patch(
+            "Sync Lead",
+            &[
+                (OscASync, 1.0),
+                (OscAFreq, 19.0 / 48.0),
+                (OscASaw, 1.0),
+                (OscBSaw, 0.0),
+                (OscBPulse, 1.0),
+                (MixOscA, 1.0),
+                (MixOscB, 0.0),
+                (PmodFenv, 0.45),
+                (PmodFreqA, 1.0),
+                (FilterCutoff, 0.7),
+                (FilterRes, 0.2),
+                (FilterEnvAmt, 0.2),
+                (FenvDecay, 0.45),
+                (FenvSustain, 0.2),
+                (AenvSustain, 1.0),
+                (Unison, 1.0),
+                (UnisonDetune, 0.15),
+                (Glide, 0.25),
+            ],
+        ),
+        patch(
+            "Round Bass",
+            &[
+                (OscASaw, 1.0),
+                (OscBPulse, 1.0),
+                (OscBSaw, 0.0),
+                (OscBFreq, 0.0),
+                (OscBFine, 0.48),
+                (MixOscA, 1.0),
+                (MixOscB, 0.7),
+                (FilterCutoff, 0.25),
+                (FilterRes, 0.3),
+                (FilterEnvAmt, 0.5),
+                (FenvDecay, 0.4),
+                (FenvSustain, 0.0),
+                (AenvDecay, 0.55),
+                (AenvSustain, 0.8),
+                (AenvRelease, 0.15),
+                (FilterKbd, 2.0),
+            ],
+        ),
+        patch(
+            "Poly-Mod Bell",
+            &[
+                (OscASaw, 0.0),
+                (OscAPulse, 0.0),
+                (OscAPw, 0.5),
+                (OscBTri, 1.0),
+                (OscBSaw, 0.0),
+                (OscBFreq, 31.0 / 48.0),
+                (OscAFreq, 12.0 / 48.0),
+                (OscAPulse, 1.0),
+                (PmodOscB, 0.35),
+                (PmodFreqA, 1.0),
+                (PmodFenv, 0.0),
+                (MixOscA, 1.0),
+                (MixOscB, 0.0),
+                (FilterCutoff, 0.68),
+                (FilterEnvAmt, 0.3),
+                (FenvDecay, 0.6),
+                (FenvSustain, 0.0),
+                (AenvDecay, 0.72),
+                (AenvSustain, 0.0),
+                (AenvRelease, 0.6),
+                (FilterKbd, 2.0),
+            ],
+        ),
+        patch(
+            "Noise Wind",
+            &[
+                (MixOscA, 0.0),
+                (MixNoise, 1.0),
+                (FilterCutoff, 0.45),
+                (FilterRes, 0.75),
+                (WmodMix, 0.0),
+                (WmodAmount, 0.5),
+                (WmodFilter, 1.0),
+                (WmodFreqA, 0.0),
+                (WmodFreqB, 0.0),
+                (LfoFreq, 0.2),
+                (AenvAttack, 0.6),
+                (AenvRelease, 0.7),
+                (AenvSustain, 1.0),
+            ],
+        ),
+    ]
+}
