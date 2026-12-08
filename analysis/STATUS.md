@@ -1,6 +1,6 @@
 # Analysis team status
 
-**SPEC v1 READY** (spec/README.md). Answers to Q1–Q5 are in spec/QUESTIONS.md.
+**SPEC v1 READY** (spec/README.md). Q1–Q8 answered in spec/QUESTIONS.md (Q6–Q8 with new measurements: `m_q6_q8.py`, `m_q7b.py`, `out/q6_q8.json`).
 
 ## Host
 - Python 3.12 venv + Spotify pedalboard 0.9.26 on the Mac (`~/five-analysis`). Loads the VST3 as an instrument and renders MIDI offline (48 kHz by default; 44.1/96 kHz checked).
@@ -20,7 +20,5 @@
 - [~] Extras (FX, arp, mod matrix, macros): listed only (optional)
 
 ## Known gaps / lower confidence
-- Glide and envelopes in unison with overlapping notes (5 summed voices are hard to track).
 - Wheel-mod noise source depth; combined LFO waveform weights.
-- Osc B → Osc A FM depth for saw/pulse sources (triangle measured).
 - Resonance dispersion expressed only as output-level change.
