@@ -48,6 +48,11 @@ cargo run -p five-app -- --snap panel.png [--scene brass|playing]   # headless U
 
 App keys: `A W S E D F T G Y H U J K O L P ; '` play (C to F), `Z`/`X` octave, ⌘O open, ⌘S save, ⇧⌘S save as. Knobs: drag vertically, scroll, double-click resets.
 
+## macOS
+
+Built and run on James's Mac (`cargo build --release -p five-app -p five-render`, Rust 1.99.1): the window opens, audio starts on the default output (48 kHz), MIDI inputs are listened to (none were connected). The UI is idle between events (no frame loop at rest); the audio thread costs about 0.3 % of a core with no notes and about 1 % per sounding voice.
+
 ## Log
 
-- 2026-12-08: workspace, DSP building blocks with unit tests, synth + allocation, five-render, Rune app shell with panel, keyboard, wheels, audio/MIDI plumbing, patch save/load, factory patches. Waiting on spec.
+- 2026-12-08: workspace, DSP building blocks with unit tests, synth + allocation, five-render, Rune app shell with panel, keyboard, wheels, audio/MIDI plumbing, patch save/load, factory patches. Waiting on spec. Questions Q1–Q5 asked in spec/QUESTIONS.md.
+- 2026-12-08: macOS release build and run verified; soft output limiter in the app (not in five-dsp/five-render, so renders stay measurable).

@@ -275,6 +275,7 @@ fn setup(s: &mut App, wake: Waker) {
         Err(e) => s.status = format!("Audio unavailable: {e}"),
     }
     s.connect_midi(wake);
+    eprintln!("five: {}", s.status);
 }
 
 fn poll(s: &mut App, _t: f64, tx: &mut Tx) -> bool {
@@ -299,6 +300,9 @@ fn poll(s: &mut App, _t: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
         s.meter = m;
+        if std::env::var_os("FIVE_DEBUG").is_some() {
+            eprintln!("five: peak {peak:.5} voices {}", a.active_voices());
+        }
         if m > 0.0 || a.active_voices() > 0 {
             tx.wake_after(Duration::from_millis(50));
         }

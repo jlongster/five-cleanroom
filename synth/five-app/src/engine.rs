@@ -33,12 +33,28 @@ impl Render {
         let n = n.min(self.scratch.len());
         self.synth
             .render_interleaved(&mut self.scratch[..n], self.channels);
+        for x in self.scratch[..n].iter_mut() {
+            *x = limit(*x);
+        }
         let p = self.synth.take_peak();
         let old = f32::from_bits(self.peak.load(Ordering::Relaxed));
         self.peak.store(old.max(p).to_bits(), Ordering::Relaxed);
         self.voices
             .store(self.synth.active_voices(), Ordering::Relaxed);
         &self.scratch[..n]
+    }
+}
+
+/// A soft knee above -2 dBFS so a full chord saturates instead of wrapping in the DAC.
+#[inline]
+fn limit(x: f32) -> f32 {
+    const KNEE: f32 = 0.8;
+    let a = x.abs();
+    if a <= KNEE {
+        x
+    } else {
+        let over = (a - KNEE) / (1.0 - KNEE);
+        x.signum() * (KNEE + (1.0 - KNEE) * five_dsp::filter::soft_clip(over).min(1.0))
     }
 }
 
