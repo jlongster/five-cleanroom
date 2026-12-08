@@ -1,0 +1,100 @@
+# Filter (VCF)
+
+A 4-pole (24 dB/octave) resonant low-pass with ladder-style global feedback: no passband-gain compensation, so the bass drops as resonance rises, and it self-oscillates with a clean sine. It is linear below self-oscillation (no level-dependent drive or saturation). Its response does not depend on the sample rate.
+
+Plots: `plots/filter_cutoff_curve.png`, `plots/filter_response_res0.png`, `plots/filter_response_resonance.png`, `plots/filter_k_vs_res.png`, `plots/filter_selfosc_amp.png`. Data: `data/filter_response_res0.csv` (measured dB at 23 frequencies for 41 cutoff positions), `data/filter_response_resonance.csv` (21 resonance positions × 4 cutoffs), `data/filter_fit_res0.csv`, `data/filter_fit_resonance.csv`, `data/filter_selfosc.csv`.
+
+How it was measured: white noise in, PSD of the output divided by the PSD with the filter fully open (key follow on, very high note), so the noise colour and the fixed path cancel. Self-oscillation (resonance 10, no input) gives the cutoff frequency directly.
+
+## Model
+
+Per voice:
+
+```
+H(s) = 1 / ((1 + s/ωc)^4 + k)          ωc = 2π·fc
+```
+
+k = feedback (0 … 4), DC gain = 1/(1 + k). At k = 4 the poles reach the jω axis at exactly ωc, so the self-oscillation frequency equals fc. This ideal analog model matches the measured magnitude within ±0.5 dB (the estimate's noise) from 50 Hz to 1.5 kHz cutoff at any resonance below self-oscillation; above 1.5 kHz see "High cutoffs".
+
+## Cutoff
+
+`filter_frequency_hz`: **fc = 6.9 · 900^knob Hz** (6.9 Hz … 6.21 kHz). This is the displayed value, and it is the measured self-oscillation frequency to within 0.2 % over the whole range (least-squares: log2 fc = 9.8115·knob + 2.7876, i.e. 6.90·2^(9.8115·knob)).
+
+| knob | 0 | 0.1 | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 | 0.8 | 0.9 | 1.0 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| display Hz | 6.90 | 13.6 | 26.9 | 53.2 | 105 | 207 | 409 | 808 | 1595 | 3148 | 6214 |
+| self-osc Hz | 6.89 | 13.63 | 26.92 | 53.15 | 104.92 | 207.10 | 408.74 | 806.61 | 1591.6 | 3141.3 | 6204.7 |
+| fitted fc at res 0 | – | – | 22.6 | 49.8 | 105.6 | 209.4 | 415.3 | 820.8 | 1597.7 | 3192.9 | 6983 |
+
+(Fits below ≈ 50 Hz are poorly constrained: few measurement points lie above the DC-blocker and the noise floor. Use the self-oscillation row.)
+
+With resonance 0: −3 dB at 0.435·fc, −12 dB at fc, then 24 dB/oct. Measured slope at cutoff 409 Hz: −22.7 dB/oct over 1–3 kHz, −25 dB/oct over 3–5 kHz, −27 dB/oct over 5–10 kHz and −33 dB/oct over 10–20 kHz (the extra steepening at the top is the fixed path and noise roll-off, see mixer.md).
+
+Note: with key follow off, knob 1.0 (6.2 kHz) is the **highest** cutoff, so the reference's "filter wide open" still darkens a saw audibly (−6 dB at 5 kHz). Only key follow, the envelope, LFO or Poly-Mod push the cutoff higher.
+
+### High cutoffs
+
+- From ≈1.5 kHz up, the measured response at resonance 0 is a little broader than the ideal 4-pole: the best fit needs k ≈ 0.15 and fc up to 12 % above the nominal (table above; e.g. at knob 1.0 the response is −2.7 dB at 3 kHz, −6.6 dB at 5 kHz, −15 dB at 8 kHz, −20 dB at 10 kHz relative to fully open). Match `data/filter_response_res0.csv` here; a ladder with cutoff prewarping plus ~0.15 residual feedback gets within ~1 dB.
+- Pushed with key follow / modulation: nominal 8 kHz → best-fit fc 9.6 kHz, 10 kHz → 12.9 kHz, 12 kHz → 16.9 kHz, 16 kHz → 26.8 kHz; above about 20 kHz nominal the filter is effectively out of the audio band. The shape stays the same.
+- **Self-oscillation only works up to about 9–12 kHz.** Measured: key-tracked to a nominal 9.25 kHz it oscillates normally (0.74 RMS); at a nominal 13.1 kHz it oscillates at only 9.0 kHz and 0.51 RMS; at a nominal ≥ 18 kHz it is silent. Through the envelope: nominal 11.8 kHz oscillates (0.54 RMS), nominal ≥ 25 kHz silent.
+
+## Resonance
+
+`filter_resonance`: display 0 … 10 = 10·knob. Measured feedback k (model fit, average of cutoffs 291 Hz and 807 Hz; the 105 Hz and 2.2 kHz cutoffs agree within ±0.1):
+
+| display | 0 | 0.5 | 1 | 1.5 | 2 | 2.5 | 3 | 3.5 | 4 | 4.5 | 5 | 5.5 | 6 | 6.5 | 7 … 10 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| k | 0.03 | 0.37 | 0.73 | 1.09 | 1.44 | 1.77 | 2.05 | 2.35 | 2.65 | 2.90 | 3.15 | 3.37 | 3.61 | 3.89 | 4 (self-oscillation) |
+
+Fit for display ≤ 6.5, x = knob: k = 0.7170x³ − 3.2540x² + 7.7324x + 0.0101.
+
+Measured at cutoff 807 Hz (dB relative to fully open):
+
+| res display | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 6.5 | 7 | 8 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| passband (20 Hz … fc/6) | −0.5 | −4.6 | −7.6 | −9.6 | −10.8 | −12.2 | −12.9 | −13.2 | −12.8 | −11.5 | −11.5 |
+| peak level | +0.4 | −2.9 | −2.6 | −1.6 | +1.6 | +5.5 | +11.3 | +15.9 | +23.1 | +32.3 | +36.5 |
+| peak frequency (Hz) | – | 434 | 516 | 609 | 715 | 762 | 785 | 797 | 809 | 809 | 809 |
+
+The passband follows 1/(1+k) (−14 dB at k = 4) up to display 6.5. Above 7 the "peak" is the self-oscillation, not a response.
+
+### Self-oscillation
+
+- Threshold: between display **6.8 and 7.0**. At 6.8 nothing (output < 3e−7); at 7.0 it oscillates. Self-oscillation needs no input: it starts by itself within ≈ 10 ms of note-on (the VCA gates it like any other signal).
+- Frequency = fc (table above); it drops very slightly with more resonance (807.44 Hz at 7.0 → 806.61 Hz at 10, −0.1 %).
+- Amplitude (RMS, master 0 dB, sustain 1) grows with resonance above the threshold and is independent of cutoff from 13 Hz to 6 kHz (0.73–0.74 at display 10; 0.60–0.69 below 13 Hz, partly the DC-blocker):
+
+| res display | 7.0 | 7.2 | 7.4 | 7.6 | 7.8 | 8.0 | 8.4 | 8.8 | 9.2 | 9.6 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| RMS | 0.162 | 0.252 | 0.317 | 0.371 | 0.417 | 0.458 | 0.530 | 0.592 | 0.646 | 0.695 | 0.740 |
+
+- Waveform: nearly a pure sine. At display 10: peak 1.05, 2nd harmonic −38.8 dB, 3rd −50.7 dB, at every cutoff. So the limiting is soft and slightly asymmetric (even harmonic stronger than odd).
+
+## Linearity / drive
+
+At cutoff 807 Hz, resonance 0, 5 and 6.5, a saw+triangle mix at mixer levels 1, 3, 5, 7 and 10: every harmonic's level relative to the input level is the same to 0.1 dB. The filter does not saturate or compress below self-oscillation, and mixer level does not change the tone. (Match this: do not add input saturation to the filter that would be audible at these levels.)
+
+## Keyboard tracking
+
+`filter_key_follow`: on/off only (no half setting exists). **On = 100 %**: cutoff moves one octave per octave, referenced to **note 36 (C2)**: fc = fc_knob · 2^((note − 36)/12). Measured at knob 0.6 (409 Hz): note 24 → 204.3 Hz, 36 → 408.7, 48 → 817.7, 60 → 1635.5, 72 → 3272, 84 → 6552, 90 → 9274 Hz. **Off**: cutoff independent of the note (408.74 Hz from note 24 to 108). Pitch bend was not checked as a tracking source.
+
+## Envelope amount
+
+`filter_envelope_modulation` (labelled "Filter Envelope Modulation"; display 0 … 10 = 10·knob, unipolar, no inversion): adds **1.1135 octaves per display unit × envelope value (0…1)** to the cutoff, in octaves (exponential). With sustain = 1 so the envelope sits at 1.0:
+
+| amount | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| fc from 53.15 Hz base | 53.15 | 114.98 | 248.72 | 537.93 | 1163.2 | 2515.5 | 5444.1 | 11793 |
+| octaves added | 0 | 1.113 | 2.226 | 3.339 | 4.452 | 5.565 | 6.679 | 7.794 |
+
+(From a 207 Hz base: 447.9, 968.7, 2094.6, 4532, 9816 Hz for 1…5.) Full scale 10 = 11.1 octaves. Envelope shapes: envelopes.md. Velocity does not change the amount.
+
+## Other cutoff modulation (see modulation.md)
+
+- Wheel-mod LFO (switch `filter_lfo_modulation`, depth by the mod wheel): triangle at full wheel spans −3.67 … +4.29 octaves.
+- Poly-Mod filter env: 1.753 octaves per unit; Poly-Mod Osc B: ±0.24 octaves per unit.
+- All cutoff modulations add in octaves: log2 fc = log2 fc_knob + keytrack + 1.1135·amt·env + LFO + Poly-Mod + per-voice dispersion offset.
+
+## Uncertainty
+
+Magnitude estimates ±0.5 dB rms (Welch PSD, 4096-point segments, 6 s of noise); values below about −100 dB in the CSV tables are the measurement floor. Cutoff from self-oscillation: < 0.01 %. k fits ±0.05 (±0.1 across cutoffs).

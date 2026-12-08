@@ -1,0 +1,63 @@
+segment,knob,display_s,fit
+attack,0.05,0.003,L=2.3741 tau=0.00540498 t_end=0.00300821
+attack,0.1,0.005,L=2.3441 tau=0.00823077 t_end=0.00465333
+attack,0.15,0.009,L=2.3180 tau=0.0153773 t_end=0.00878016
+attack,0.2,0.015,L=2.3119 tau=0.0269393 t_end=0.0153838
+attack,0.25,0.022,L=2.3120 tau=0.0385557 t_end=0.0219845
+attack,0.3,0.048,L=2.3109 tau=0.0855126 t_end=0.0486381
+attack,0.35,0.075,L=2.3107 tau=0.132473 t_end=0.0752916
+attack,0.4,0.142,L=2.3106 tau=0.250571 t_end=0.142252
+attack,0.45,0.249,L=2.3106 tau=0.439792 t_end=0.249541
+attack,0.5,0.357,L=2.3106 tau=0.629018 t_end=0.356829
+attack,0.55,0.781,L=2.3106 tau=1.37745 t_end=0.78117
+attack,0.6,1.21,L=2.3106 tau=2.12584 t_end=1.20551
+attack,0.65,2.20,L=2.3106 tau=3.87893 t_end=2.19949
+attack,0.7,3.76,L=2.3106 tau=6.63671 t_end=3.76311
+attack,0.75,5.33,L=2.3106 tau=9.39449 t_end=5.32673
+attack,0.8,9.86,L=2.3106 tau=17.3942 t_end=9.86233
+attack,0.85,14.4,L=2.3106 tau=25.3939 t_end=14.3979
+attack,0.9,20.4,L=2.3106 tau=35.8964 t_end=20.3529
+attack,0.95,27.7,L=2.3106 tau=48.9024 t_end=27.7272
+attack,1.0,35.1,L=2.3106 tau=61.9081 t_end=35.1015
+decay,0.0,0.005,lambda=398.086 b=0.96005
+decay,0.05,0.008,lambda=7998.1 b=0.99900
+decay,0.1,0.010,lambda=820.173 b=0.84733
+decay,0.15,0.022,lambda=377.685 b=0.84811
+decay,0.2,0.044,lambda=193.342 b=0.84836
+decay,0.25,0.065,lambda=129.927 b=0.84847
+decay,0.3,0.114,lambda=74.1595 b=0.84851
+decay,0.35,0.163,lambda=51.8874 b=0.84838
+decay,0.4,0.249,lambda=33.9764 b=0.84836
+decay,0.45,0.372,lambda=22.7462 b=0.84840
+decay,0.5,0.495,lambda=17.0956 b=0.84844
+decay,0.55,0.964,lambda=8.77881 b=0.84840
+decay,0.6,1.43,lambda=5.90574 b=0.84841
+decay,0.65,2.32,lambda=3.64144 b=0.84842
+decay,0.7,3.64,lambda=2.32676 b=0.84842
+decay,0.75,4.95,lambda=1.70955 b=0.84838
+decay,0.8,13.9,lambda=0.60827 b=0.84842
+decay,0.85,22.9,lambda=0.36995 b=0.84842
+decay,0.9,37.9,lambda=0.224011 b=0.84842
+decay,0.95,58.9,lambda=0.144363 b=0.84842
+decay,1.0,80.0,lambda=0.106497 b=0.84842
+release,0.0,0.004,lambda=2165.2 b=0.84699
+release,0.05,0.004,lambda=2015.56 b=0.84718
+release,0.1,0.005,lambda=1786.1 b=0.84743
+release,0.15,0.006,lambda=1474.12 b=0.84770
+release,0.2,0.008,lambda=1112.77 b=0.84802
+release,0.25,0.011,lambda=764.443 b=0.84819
+release,0.3,0.018,lambda=483.248 b=0.84836
+release,0.35,0.030,lambda=286.995 b=0.84838
+release,0.4,0.052,lambda=163.537 b=0.84841
+release,0.45,0.093,lambda=90.8705 b=0.84841
+release,0.5,0.170,lambda=49.7648 b=0.84842
+release,0.55,0.313,lambda=27.0329 b=0.84842
+release,0.6,0.579,lambda=14.6193 b=0.84841
+release,0.65,1.07,lambda=7.88682 b=0.84842
+release,0.7,1.99,lambda=4.24921 b=0.84842
+release,0.75,3.70,lambda=2.28773 b=0.84842
+release,0.8,6.87,lambda=1.23122 b=0.84842
+release,0.85,12.8,lambda=0.662488 b=0.84842
+release,0.9,23.7,lambda=0.356428 b=0.84842
+release,0.95,44.1,lambda=0.191752 b=0.84842
+release,1.0,82.0,lambda=0.103156 b=0.84842

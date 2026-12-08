@@ -6,18 +6,37 @@ Add a question as `## Q<n>: <short title>` with details. Analysis answers below 
 
 Please list every control the reference exposes (including ones beyond the 1978 panel: velocity, aftertouch, voice count, unison detune/voices, "vintage"/analog spread, glide modes, bend range, output volume), with its range, default and whether it is stepped. We've started from the 1978 panel plus velocity → cutoff/level, voice count 1–16, unison priority and a vintage knob; we'll rename or drop to match.
 
+**Answer:** The full list is in `spec/parameters.md` (every host parameter except browser/controller helpers, MPE inputs and effect slots; ranges, defaults, stepping, meaning). Key points against your list:
+- **Velocity → cutoff/level: none by default.** Velocity and aftertouch reach parameters only through an extended mod matrix whose amounts default to 0 and whose destination choices are not host-exposed (extras.md). Recommend: drop velocity by default (or make it an optional mod-matrix extra with amount 0).
+- **Voice count: fixed at 5.** No parameter.
+- **Unison:** on/off plus Detune (display 0.5 … 10); always all 5 voices; last-note priority. No unison voice-count parameter.
+- **Vintage:** not one knob but **7 "dispersion" amounts** (pitch, pulse width, cutoff, resonance, envelope times, modulation depth, level), each a static per-voice offset scale (voices.md).
+- **Glide:** Glide time (0 … 2 s, = seconds per octave, constant rate) + Legato switch (glide only on overlapping notes). No other glide modes.
+- **Bend range:** 1 … 12 semitones, stepped, symmetric.
+- **Output volume:** Master Volume −60 … 0 dB (startup −13.1 dB). Master Tune 400 … 480 Hz.
+- Also present: mod wheel and pitch bend as parameters, wheel-mod source mix (LFO ↔ noise), LFO with ramp/triangle/square switches and 0.015 … 30 Hz rate (plus tempo sync), arpeggiator, chord memory, hold, 4 macros (no audible effect via host), 3 effect slots. These are optional (extras.md).
+(analysis)
+
 ## Q2: Knob-position convention for curves
 
 For curve tables (cutoff Hz, envelope times, LFO rate, …), please give values against the knob's normalized position 0..1 (as the host automation value), at enough points to fit (ideally 0, 0.1, …, 1). For envelope times, please say what is measured (e.g. attack 0→100 %, decay/release time to fall 90 % of the way or a time constant).
+
+**Answer:** All curves in the spec are given against the normalized host value ("knob", 0..1), with the reference's display value next to it. Tables at 0, 0.1, …, 1 (often 0.05 steps) are inline in each section, and `data/param_display_tables.csv` has 101 points for every continuous control. Envelope times: the **attack** display value is the time from 0 to the peak (100 %); **decay and release** display values are the time to fall by ≈57 dB (decay: toward sustain), because the curve is logistic-shaped (closed form in envelopes.md: g(t) = 1/(b + (1−b)·e^(λt)), b = 0.84842, λ = 8.46/T). The tables also give measured 10–90 % attack, and −20 dB / −60 dB times for decay and release. (analysis)
 
 ## Q3: Levels
 
 What is the output level (dBFS RMS or peak) of one voice, osc A saw only, mixer at max, filter fully open, at default volume? And how do the mixer knobs map to level (dB at several positions)? We use this to set gain staging and the filter drive.
 
+**Answer:** One voice, Osc A saw, level 10, filter knob 1.0, master volume 0 dB: **RMS 0.340 (−9.4 dBFS), peak 0.585** at C4 (C2: RMS 0.347, peak 0.711; C6: 0.302, 0.498). The reference's startup master volume is −13.1 dB, so at default volume subtract 13.1 dB (C4: −22.5 dBFS RMS). "Fully open" is not the default: knob 1.0 is only 6.2 kHz with key follow off (filter.md); fully open the RMS is a few % higher. Osc A/B mixer levels are **linear amplitude** (dB = 20·log10(display/10): 5 → −6.0, 2 → −14.0, 1 → −20.0 dB). Noise level is an audio taper (5 → −11.1, 2 → −21.8, 1 → −28.6 dB re 10; full table in mixer.md). The filter is **linear** at every mixer level (no drive/saturation below self-oscillation), the mixer does not saturate, and the output has no limiter (4 saw voices peaked at +11 dBFS unclipped). Details: signal_flow.md, mixer.md. (analysis)
+
 ## Q4: Voice allocation
 
 When all voices are busy, which voice is stolen? When a voice is free, is the next note given round-robin or the longest-released voice? Does re-pressing a held/releasing key reuse its voice? In unison, which note has priority, are envelopes retriggered on legato notes, and how much are voices detuned?
 
+**Answer:** (voices.md has the details.) 5 voices. Free voices are assigned **round-robin** (0,1,2,3,4,0,… even when all are free), except that a key whose previous voice is free gets that voice back. Re-pressing a **held** key retriggers the voice already playing it. When all 5 are busy, a **releasing** voice is stolen first, otherwise the **oldest** held note. Unison: all 5 voices, **last-note priority** with return to held notes; envelopes **retrigger** (from the current level) on every new note whether Legato is on or off; detune offsets are −7.1, −4.25, 0, +4.25, +7.1 cents per detune display unit (display 0.5 … 10, so the minimum is not zero). (analysis)
+
 ## Q5: Filter
 
 At resonance 0, what is the response's shape (-3 dB point vs nominal cutoff, slope)? At what resonance position does it self-oscillate, and at what level? Does resonance reduce the passband (bass) level, and by how much? How far does keyboard tracking move cutoff per octave at half and full?
+
+**Answer:** (filter.md.) Resonance 0: an ideal 4-pole low-pass H = 1/(1+s/ωc)^4 within ±0.5 dB for cutoffs 50 Hz – 1.5 kHz: **−3 dB at 0.435·fc, −12 dB at fc**, 24 dB/oct asymptotically, with fc = display Hz = 6.9·900^knob (= the self-oscillation frequency). Above 1.5 kHz it gets a little broader (fit k ≈ 0.15, fc up to +12 % at knob 1); use `data/filter_response_res0.csv` there. Resonance acts as ladder feedback k (table: display 1 → 0.73, 3 → 2.05, 5 → 3.15, 6 → 3.61, 6.5 → 3.89); **self-oscillation starts between display 6.8 and 7.0**, at a level of 0.16 RMS at 7.0 rising to **0.74 RMS (peak 1.05, sine, h2 −39 dB, h3 −51 dB) at 10**, independent of cutoff. **Yes, resonance reduces the passband** as 1/(1+k): −4.6 dB at 1, −9.6 dB at 3, −12.2 dB at 5, −13.2 dB at 6.5, ≈ −11.5 dB once self-oscillating. Key tracking is **on/off only**: on = 1 octave per octave (100 %), referenced to note 36 (C2); there is no half setting. (analysis)

@@ -1,0 +1,54 @@
+pm env->freqA {'knob': 0.0, 'display': '0.000', 'f': 130.89433240991315, 'semis': 0.010789292073602411}
+pm env->freqA {'knob': 0.1, 'display': '1.00', 'f': 161.71823997386682, 'semis': 3.6717466055105574}
+pm env->freqA {'knob': 0.2, 'display': '2.00', 'f': 199.84937596590757, 'semis': 7.336914530019774}
+pm env->freqA {'knob': 0.30000000000000004, 'display': '3.00', 'f': 246.94246435968554, 'semis': 11.000057048196151}
+pm env->freqA {'knob': 0.4, 'display': '4.00', 'f': 305.0928329600749, 'semis': 14.660937188673934}
+pm env->freqA {'knob': 0.5, 'display': '5.00', 'f': 376.97410497751673, 'semis': 18.323542822277467}
+pm env->freqA {'knob': 0.6000000000000001, 'display': '6.00', 'f': 465.6427419368983, 'semis': 21.980639608548586}
+pm env->freqA {'knob': 0.7000000000000001, 'display': '7.00', 'f': 575.5672790804058, 'semis': 25.649772643770255}
+pm env->freqA {'knob': 0.8, 'display': '8.00', 'f': 710.131002093536, 'semis': 29.28698001554107}
+pm env->freqA {'knob': 0.9, 'display': '9.00', 'f': 877.4589198852249, 'semis': 32.94993672475687}
+pm env->freqA {'knob': 1.0, 'display': '10.0', 'f': 1085.4131179353667, 'semis': 36.63202585151318}
+sus .5 5.504378541884852
+pm B->A {'bwave': 'tri', 'knob': 0.0, 'display': '0.000', 'fi_min': 130.88426624742968, 'fi_max': 130.94986058658634, 'n': 221}
+pm B->A {'bwave': 'tri', 'knob': 0.05, 'display': '0.500', 'fi_min': 130.89171025022583, 'fi_max': 130.95721898728618, 'n': 221}
+pm B->A {'bwave': 'tri', 'knob': 0.1, 'display': '1.00', 'fi_min': 130.9144469655237, 'fi_max': 130.98200184021601, 'n': 222}
+pm B->A {'bwave': 'tri', 'knob': 0.2, 'display': '2.00', 'fi_min': 131.00927374874635, 'fi_max': 131.08606159148997, 'n': 222}
+pm B->A {'bwave': 'tri', 'knob': 0.4, 'display': '4.00', 'fi_min': 131.38962495876686, 'fi_max': 131.67804046517878, 'n': 223}
+pm B->A {'bwave': 'saw', 'knob': 0.0, 'display': '0.000', 'fi_min': 130.88425833021196, 'fi_max': 130.9498730065123, 'n': 221}
+pm B->A {'bwave': 'saw', 'knob': 0.05, 'display': '0.500', 'fi_min': 134.4855693773741, 'fi_max': 134.71527297339728, 'n': 228}
+pm B->A {'bwave': 'saw', 'knob': 0.1, 'display': '1.00', 'fi_min': 137.99728179067486, 'fi_max': 138.8759372989816, 'n': 234}
+pm B->A {'bwave': 'saw', 'knob': 0.2, 'display': '2.00', 'fi_min': 144.90668295678344, 'fi_max': 148.31162368212375, 'n': 248}
+pm B->A {'bwave': 'saw', 'knob': 0.4, 'display': '4.00', 'fi_min': 158.11380818304812, 'fi_max': 173.04171467044088, 'n': 279}
+pm B->A {'bwave': 'square', 'knob': 0.0, 'display': '0.000', 'fi_min': 130.88425833021196, 'fi_max': 130.9498730065123, 'n': 221}
+pm B->A {'bwave': 'square', 'knob': 0.05, 'display': '0.500', 'fi_min': 133.1174961248578, 'fi_max': 133.25601002068157, 'n': 226}
+pm B->A {'bwave': 'square', 'knob': 0.1, 'display': '1.00', 'fi_min': 135.35903708375565, 'fi_max': 135.7700949307788, 'n': 229}
+pm B->A {'bwave': 'square', 'knob': 0.2, 'display': '2.00', 'fi_min': 139.81285313897112, 'fi_max': 141.3553194920768, 'n': 238}
+pm B->A {'bwave': 'square', 'knob': 0.4, 'display': '4.00', 'fi_min': 148.70413409579055, 'fi_max': 155.557736231, 'n': 257}
+pm Blofreq->A {'knob': 0.0, 'display': '0.000', 'semis_min': 0.040036884382503364, 'semis_max': 0.07293559262479037}
+pm Blofreq->A {'knob': 0.1, 'display': '1.00', 'semis_min': -0.6651297530082961, 'semis_max': 0.7825514839103713}
+pm Blofreq->A {'knob': 0.2, 'display': '2.00', 'semis_min': -1.361794109710814, 'semis_max': 1.4737169521495528}
+pm Blofreq->A {'knob': 0.30000000000000004, 'display': '3.00', 'semis_min': -2.0596186807984456, 'semis_max': 2.186864924816044}
+pm Blofreq->A {'knob': 0.4, 'display': '4.00', 'semis_min': -2.7515592716678223, 'semis_max': 2.8955516463317617}
+pm Blofreq->A {'knob': 0.5, 'display': '5.00', 'semis_min': -3.4374955855699687, 'semis_max': 3.601913648014035}
+pm Blofreq->A {'knob': 0.6000000000000001, 'display': '6.00', 'semis_min': -4.1357948391466826, 'semis_max': 4.309250570106369}
+pm Blofreq->A {'knob': 0.7000000000000001, 'display': '7.00', 'semis_min': -4.8119296349915, 'semis_max': 5.018732206363062}
+pm Blofreq->A {'knob': 0.8, 'display': '8.00', 'semis_min': -5.522728429138647, 'semis_max': 5.740381711320114}
+pm Blofreq->A {'knob': 0.9, 'display': '9.00', 'semis_min': -6.185522131733565, 'semis_max': 6.428620902565314}
+pm Blofreq->A {'knob': 1.0, 'display': '10.0', 'semis_min': -6.880512136664281, 'semis_max': 7.15281334768294}
+pm pw env 0.005 0.623
+pm pw oscB 0.202 0.787
+pm env->pw {'knob': 0.0, 'duty': 0.4951171875}
+pm env->pw {'knob': 0.1, 'duty': 0.1962890625}
+pm env->filter {'knob': 0.0, 'f': np.float64(147.40921050514828), 'oct': 9.014609878075228e-05}
+pm env->filter {'knob': 0.2, 'f': np.float64(1674.6479417208222), 'oct': 3.5060494026704427}
+pm env->filter {'knob': 0.4, 'f': np.float64(609.0380207225596), 'oct': 2.0467957703582407}
+pm env->filter {'knob': 0.6000000000000001, 'f': np.float64(937.097970718075), 'oct': 2.6684633606771273}
+pm env->filter {'knob': 0.8, 'f': np.float64(937.0981654691711), 'oct': 2.6684636605032077}
+pm env->filter {'knob': 1.0, 'f': np.float64(937.0978514303093), 'oct': 2.668463177029436}
+pm B->filter {'knob': 0.0, 'oct_min': -0.00039906484704544076, 'oct_max': 0.0010391748867927297}
+pm B->filter {'knob': 0.2, 'oct_min': -0.46601165958641544, 'oct_max': 0.47768845986092845}
+pm B->filter {'knob': 0.4, 'oct_min': -0.9195281006834038, 'oct_max': 0.9669989348706299}
+pm B->filter {'knob': 0.6000000000000001, 'oct_min': -1.360376168966149, 'oct_max': 1.4671693245487747}
+pm B->filter {'knob': 0.8, 'oct_min': -1.8012608963319192, 'oct_max': 1.9790716080688877}
+pm B->filter {'knob': 1.0, 'oct_min': -2.2432536415724305, 'oct_max': 2.50198424933292}

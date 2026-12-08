@@ -1,0 +1,11 @@
+seq 0.0 0.000 [np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19), np.float64(3.19)]
+seq 0.5 0.269 [np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82), np.float64(5.82)]
+seq 1.0 1.00 [np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96), np.float64(12.96)]
+drift 0.0 min 3.192 max 3.192
+drift 1.0 min 12.962 max 12.962
+filter_cutoff_dispersion [408.7434 394.4007 435.3028 388.5575 415.6488 408.7434 394.4007 435.3028]
+oscillators_pulse_width_dispersion [0.4062 0.5654 0.3984 0.6377 0.4092 0.4072 0.5654 0.3984]
+level_dispersion [0.2649 0.4016 0.34   0.3731 0.2713 0.2649 0.402  0.3401]
+envelope_times_dispersion [0.2758 0.1404 0.3208 0.3663 0.3044 0.2791 0.1419 0.3174]
+filter_resonance_dispersion [0.3808 0.1914 0.1429 0.3071 0.2708 0.381  0.1914 0.1428]
+modulations_dispersion [7.2735 7.6512 7.3594 6.8104 7.0009 7.2698 7.6532 7.3748]
