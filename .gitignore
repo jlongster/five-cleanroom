@@ -1,0 +1,10 @@
+# Build output
+target/
+*.wav
+renders/
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
