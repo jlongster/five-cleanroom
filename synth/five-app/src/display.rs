@@ -55,3 +55,70 @@ pub fn value(p: P, v: f32) -> String {
         _ => tenths(v),
     }
 }
+
+/// The control's value in its display units, as a number, and the unit.
+pub fn number(p: P, v: f32) -> (f32, &'static str) {
+    match p.info().kind {
+        Kind::Switch => return (if v >= 0.5 { 1.0 } else { 0.0 }, "on/off"),
+        _ => {}
+    }
+    match p {
+        P::FilterCutoff => (c::cutoff_hz(v), "Hz"),
+        P::LfoFreq => (c::lfo_hz(v), "Hz"),
+        P::FenvAttack | P::AenvAttack => (c::attack_s(v), "s"),
+        P::FenvDecay | P::AenvDecay => (c::decay_s(v), "s"),
+        P::FenvRelease | P::AenvRelease => (c::release_s(v), "s"),
+        P::FenvSustain | P::AenvSustain => (v, "level 0-1"),
+        P::Glide => (c::glide_s(v), "s per octave"),
+        P::OscAFreq | P::OscBFreq => (c::osc_semis(v), "semitones"),
+        P::OscBFine => (c::fine_semis(v) * 100.0, "cents"),
+        P::Tune => (c::tune_hz(v), "Hz (A4)"),
+        P::OscAPw | P::OscBPw => (c::pw_low(v) * 100.0, "% low (100 = silent)"),
+        P::Volume => (c::volume_db(v), "dB"),
+        P::UnisonDetune => (c::detune_display(v), "0.5-10"),
+        P::BendRange => (c::bend_semis(p.info().step(v)) as f32, "semitones"),
+        P::DispPitch => (c::disp_pitch(v), "0-1"),
+        P::DispCutoff => (c::disp_cutoff(v), "0-1"),
+        P::DispPw | P::DispRes | P::DispEnv | P::DispMod | P::DispLevel => (v, "0-1"),
+        P::WmodMix => (v * 100.0, "% noise"),
+        _ => (v * 10.0, "0-10"),
+    }
+}
+
+/// The knob position (0..1) that shows `target` in display units (every display rises with
+/// the knob, so a bisection finds it); clamped to the control's range.
+pub fn knob_for(p: P, target: f32) -> f32 {
+    if p.info().kind == Kind::Switch {
+        return if target >= 0.5 { 1.0 } else { 0.0 };
+    }
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    if target <= number(p, 0.0).0 {
+        return 0.0;
+    }
+    if target >= number(p, 1.0).0 {
+        return 1.0;
+    }
+    for _ in 0..40 {
+        let mid = 0.5 * (lo + hi);
+        if number(p, mid).0 < target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    p.info().sanitize(0.5 * (lo + hi))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_units_invert() {
+        for (p, d) in [(P::FilterCutoff, 1000.0f32), (P::AenvRelease, 0.5), (P::Volume, -6.0), (P::FilterRes, 6.5)] {
+            let k = knob_for(p, d);
+            assert!((number(p, k).0 - d).abs() / d.abs() < 1e-3, "{p:?}");
+        }
+        assert_eq!(c::osc_semis(knob_for(P::OscAFreq, 7.0)), 7.0);
+    }
+}

@@ -5,6 +5,7 @@
 
 mod display;
 mod engine;
+mod mcp;
 mod presets;
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,10 @@ pub struct App {
     pub wheel: f32,
     pub bend: f32,
     pub meter: f32,
+    /// Requests from the MCP server, and the notes it asked to play with when to release them.
+    pub mcp_rx: Option<mpsc::Receiver<mcp::Request>>,
+    pub mcp_offs: Vec<(f64, u8)>,
+    pub clock: f64,
 }
 
 impl App {
@@ -59,6 +64,9 @@ impl App {
             wheel: 0.0,
             bend: 0.0,
             meter: 0.0,
+            mcp_rx: None,
+            mcp_offs: Vec::new(),
+            clock: 0.0,
         }
     }
 
@@ -190,6 +198,56 @@ impl App {
         self.update_status();
     }
 
+    fn snapshot(&self) -> mcp::Snapshot {
+        mcp::Snapshot {
+            patch: self.patch.clone(),
+            dirty: self.dirty,
+            status: self.status.clone(),
+            sounding: (0..128u8).filter(|&n| self.lit[n as usize] > 0).collect(),
+            factory: self.presets.iter().map(|p| p.name.clone()).collect(),
+            factory_patches: self.presets.clone(),
+        }
+    }
+
+    /// Applies what the MCP server asked for; true when anything on screen changed.
+    fn serve_mcp(&mut self) -> bool {
+        let Some(rx) = &self.mcp_rx else { return false };
+        let reqs: Vec<mcp::Request> = rx.try_iter().collect();
+        let mut changed = false;
+        for r in reqs {
+            match r.cmd {
+                mcp::Cmd::Snapshot => {}
+                mcp::Cmd::Set(list) => {
+                    for (p, v) in list {
+                        self.set_param(p, v);
+                    }
+                    changed = true;
+                }
+                mcp::Cmd::Load(p) => {
+                    self.path = None;
+                    self.load(p);
+                    changed = true;
+                }
+                mcp::Cmd::Play { notes, vel, secs } => {
+                    for n in notes {
+                        self.press(n, vel);
+                        self.mcp_offs.push((self.clock + secs as f64, n));
+                    }
+                    changed = true;
+                }
+                mcp::Cmd::StopAll => {
+                    self.mcp_offs.clear();
+                    self.held.clear();
+                    self.lit = [0; 128];
+                    self.send(Event::AllNotesOff);
+                    changed = true;
+                }
+            }
+            let _ = r.reply.send(self.snapshot());
+        }
+        changed
+    }
+
     fn update_status(&mut self) {
         let audio = match &self.audio {
             Some(a) => format!("{} · {:.1} kHz", a.device, a.sample_rate as f32 / 1000.0),
@@ -269,12 +327,35 @@ fn setup(s: &mut App, wake: Waker) {
         Ok(a) => s.audio = Some(a),
         Err(e) => s.status = format!("Audio unavailable: {e}"),
     }
-    s.connect_midi(wake);
+    s.connect_midi(wake.clone());
     eprintln!("five: {}", s.status);
+    if std::env::var("FIVE_MCP").as_deref() != Ok("0") {
+        let (tx, rx) = mpsc::channel();
+        s.mcp_rx = Some(rx);
+        std::thread::spawn(move || match mcp::start(tx, wake) {
+            Ok(addrs) => eprintln!(
+                "five: MCP server on {}",
+                addrs.iter().map(|a| format!("http://{a}/mcp")).collect::<Vec<_>>().join(", ")
+            ),
+            Err(e) => eprintln!("five: MCP server not started: {e}"),
+        });
+    }
 }
 
-fn poll(s: &mut App, _t: f64, tx: &mut Tx) -> bool {
-    let mut changed = false;
+fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
+    s.clock = t;
+    let mut changed = s.serve_mcp();
+    if !s.mcp_offs.is_empty() {
+        let due: Vec<u8> = s.mcp_offs.iter().filter(|(at, _)| *at <= t).map(|(_, n)| *n).collect();
+        s.mcp_offs.retain(|(at, _)| *at > t);
+        for n in due {
+            s.release(n);
+            changed = true;
+        }
+        if let Some(next) = s.mcp_offs.iter().map(|(at, _)| *at).reduce(f64::min) {
+            tx.wake_after(Duration::from_secs_f64((next - t).max(0.001)));
+        }
+    }
     if let Some(rx) = &s.midi_rx {
         let msgs: Vec<MidiUi> = rx.try_iter().collect();
         for m in msgs {

@@ -48,7 +48,7 @@ PolyBLEP/BLAMP oscillators at 2× oversampling with a 63-tap Kaiser half-band de
 ```sh
 cd synth
 cargo test --release -p five-dsp              # unit tests, whole-synth tests, spec tests (tests/spec.rs)
-cargo test -p five-app                        # UI interaction tests
+cargo test -p five-app                        # UI interaction tests and an MCP round trip
 cargo run --release -p five-app               # the app (binary: five)
 cargo run --release -p five-render -- spec-init "0 60 100 1" --set filter_resonance=1 -o out.wav
 cargo run -p five-app -- --snap panel.png [--scene brass|playing]   # headless UI render
@@ -58,6 +58,22 @@ cargo run -p five-app -- --snap panel.png [--scene brass|playing]   # headless U
 
 App keys: `A W S E D F T G Y H U J K O L P ; '` play (C to F), `Z`/`X` octave, ⌘O open, ⌘S save, ⇧⌘S save as. Knobs: drag vertically, scroll, double-click resets. The app adds a soft knee above −0.4 dBFS (the reference has none) so a loud chord doesn't hard-clip at the device.
 
+## MCP server (agents drive Five)
+
+The app serves an MCP server named **five** (Streamable HTTP, JSON responses, `five-app/src/mcp.rs`). It starts with the app (`FIVE_MCP=0` turns it off) and listens on `127.0.0.1:7355` and the Mac's Tailscale address (`http://100.109.145.97:7355/mcp`; `FIVE_MCP_ADDRS` overrides). Auth is a bearer token from `~/.config/five/mcp-token`, made on first run. Requests go to the UI thread, so the panel and keys follow every change.
+
+| Tool | What |
+| --- | --- |
+| `list_parameters` | every control: id, reference id, section, kind, range, default, value, display, unit (`section` filter) |
+| `get_patch` | current patch: name, unsaved changes, each value and display, the patch JSON |
+| `set_parameters` | `{params: {id: knob 0..1 \| {"display": n} \| "on"/"off"}}`; Five or reference ids |
+| `init_patch` | load Init |
+| `list_patches`, `load_patch`, `save_patch` | factory patches and `~/Music/Five/Patches/*.json`; load by name or patch JSON |
+| `play`, `stop_all` | play notes/chords live in the app for a duration (names or numbers) |
+| `render` | offline render (current, named or JSON patch, per-render overrides, notes or a score) to `~/Music/Five/Renders`, with URLs (`GET /renders/<file>?token=…`) and an analysis: peak/RMS, pitch (YIN), spectral centroid, octave bands, RMS envelope every 0.1 s |
+
+The render tool and `five-render` share `five_dsp::score`; the analysis is `five_dsp::analysis`. On jamesbox it is in `~/.config/opencode/opencode.jsonc` as `mcp.servers.five` with the token copied to `~/.config/opencode/five-mcp.token`. Start it by starting the app on the Mac: `cd ~/projects/five-cleanroom/synth && nohup ./target/release/five > ~/Library/Logs/five.log 2>&1 &` (the log says where it listens).
+
 ## macOS
 
 Built and run on James's Mac (`cargo build --release -p five-app -p five-render`, Rust 1.99.1): the window opens, audio starts on the default output (48 kHz), MIDI inputs are listened to. The UI is idle between events; the audio thread costs about 0.3 % of a core with no notes and about 1 % per sounding voice.
@@ -66,6 +82,7 @@ Built and run on James's Mac (`cargo build --release -p five-app -p five-render`
 
 - 2026-12-08: workspace, DSP building blocks with unit tests, synth + allocation, five-render, Rune app shell with panel, keyboard, wheels, audio/MIDI plumbing, patch save/load, factory patches. Questions Q1–Q5.
 - 2026-12-08: macOS release build and run verified.
+- 2026-12-08: MCP server "five" in the app (10 tools), shared score/analysis in five-dsp, note names in scores; verified from jamesbox over the tailnet.
 - 2026-12-08: self-oscillation fades above 9 kHz (to silence by 18 kHz), from filter.md's measured points; allocation test counts per thread. Builds and tests on worker boxes.
 - 2026-12-08: Q9 data: replaced the two-part filter with a ladder whose feedback lags 8.93 µs (three global constants), fitted to the full-resolution cases; 29 spec tests.
 - 2026-12-08: two-part filter at high cutoffs with resonance (see Known gaps for before/after); Q9 asked.

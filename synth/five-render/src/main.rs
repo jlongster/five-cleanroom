@@ -8,59 +8,12 @@
 //! PATCH is a patch JSON file, `init` for the default patch, or `spec-init` for the spec's
 //! measurement init patch (spec/README.md: the default with master volume at 0 dB). Patch files
 //! and `--set` take Five's ids or the reference's host ids (spec/parameters.md). NOTES is a file or an inline
-//! string, either JSON or lines of text:
-//!
-//! ```text
-//! # time  note  velocity  duration      (seconds)
-//! 0.0     60    100       1.0
-//! 0.5     param filter.cutoff 0.25      # a control change at 0.5 s
-//! 1.0     wheel 0.8                     # also: bend -1..1, sustain 0|1
-//! ```
-//!
-//! JSON: `{"notes": [{"t": 0, "note": 60, "vel": 100, "dur": 1}],
-//!         "events": [{"t": 0.5, "param": "filter.cutoff", "value": 0.25}], "length": 3}`.
+//! string in the score format of `five_dsp::score` (text lines or JSON; notes by number or
+//! name).
 
-use five_dsp::{Event, P, Patch, Synth};
-use serde::Deserialize;
+use five_dsp::score::Score;
+use five_dsp::{P, Patch};
 use std::process::ExitCode;
-
-#[derive(Deserialize, Default)]
-struct NoteList {
-    #[serde(default)]
-    notes: Vec<Note>,
-    #[serde(default)]
-    events: Vec<Ctl>,
-    #[serde(default)]
-    length: Option<f64>,
-}
-
-#[derive(Deserialize)]
-struct Note {
-    t: f64,
-    note: u8,
-    #[serde(default = "default_vel")]
-    vel: u8,
-    dur: f64,
-}
-
-fn default_vel() -> u8 {
-    100
-}
-
-#[derive(Deserialize)]
-struct Ctl {
-    t: f64,
-    #[serde(default)]
-    param: Option<String>,
-    #[serde(default)]
-    wheel: Option<f32>,
-    #[serde(default)]
-    bend: Option<f32>,
-    #[serde(default)]
-    sustain: Option<bool>,
-    #[serde(default)]
-    value: f32,
-}
 
 struct Args {
     patch: String,
@@ -104,57 +57,6 @@ fn parse_args() -> Result<Args, String> {
     Ok(Args { patch, notes, out: out.ok_or(USAGE)?, sr, tail, bits, sets })
 }
 
-fn parse_text(s: &str) -> Result<NoteList, String> {
-    let mut l = NoteList::default();
-    for (i, line) in s.split(['\n', ';']).enumerate() {
-        let line = line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        let w: Vec<&str> = line.split_whitespace().collect();
-        let err = |m: &str| format!("note line {}: {m}: {line}", i + 1);
-        let num = |j: usize| -> Result<f64, String> {
-            w.get(j).ok_or_else(|| err("too short"))?.parse::<f64>().map_err(|e| err(&e.to_string()))
-        };
-        let t = num(0)?;
-        match w.get(1).copied() {
-            Some("param") => {
-                let id = w.get(2).ok_or_else(|| err("param needs an id"))?;
-                l.events.push(Ctl {
-                    t,
-                    param: Some(id.to_string()),
-                    wheel: None,
-                    bend: None,
-                    sustain: None,
-                    value: num(3)? as f32,
-                })
-            }
-            Some("wheel") => l.events.push(Ctl {
-                t,
-                param: None,
-                wheel: Some(num(2)? as f32),
-                bend: None,
-                sustain: None,
-                value: 0.0,
-            }),
-            Some("bend") => l.events.push(Ctl {
-                t,
-                param: None,
-                wheel: None,
-                bend: Some(num(2)? as f32),
-                sustain: None,
-                value: 0.0,
-            }),
-            Some("sustain") => {
-                l.events.push(Ctl { t, param: None, wheel: None, bend: None, sustain: Some(num(2)? > 0.5), value: 0.0 })
-            }
-            Some("length") => l.length = Some(num(2)?),
-            _ => l.notes.push(Note { t, note: num(1)? as u8, vel: num(2)? as u8, dur: num(3)? }),
-        }
-    }
-    Ok(l)
-}
-
 fn run() -> Result<(), String> {
     let args = parse_args()?;
     let mut patch = if args.patch == "init" {
@@ -169,57 +71,10 @@ fn run() -> Result<(), String> {
         patch.params.set(*p, *v);
     }
     let src = std::fs::read_to_string(&args.notes).unwrap_or_else(|_| args.notes.clone());
-    let list: NoteList = if src.trim_start().starts_with('{') {
-        serde_json::from_str(&src).map_err(|e| format!("notes: {e}"))?
-    } else {
-        parse_text(&src)?
-    };
-
+    let score = Score::parse(&src)?;
+    let out = score.render(&patch.params, args.sr, args.tail)?;
     let sr = args.sr as f64;
-    let mut events: Vec<(u64, u8, Event)> = Vec::new();
-    let at = |t: f64| (t.max(0.0) * sr).round() as u64;
-    let mut end = 0.0f64;
-    for n in &list.notes {
-        // Order within a sample: offs before params before ons, so a repeated note retriggers.
-        events.push((at(n.t), 2, Event::NoteOn { note: n.note, vel: n.vel.max(1) }));
-        events.push((at(n.t + n.dur), 0, Event::NoteOff { note: n.note }));
-        end = end.max(n.t + n.dur);
-    }
-    for c in &list.events {
-        let e = if let Some(id) = &c.param {
-            Event::Param { p: P::from_id(id).ok_or(format!("unknown parameter {id}"))?, value: c.value }
-        } else if let Some(w) = c.wheel {
-            Event::ModWheel(w)
-        } else if let Some(b) = c.bend {
-            Event::PitchBend(b)
-        } else if let Some(s) = c.sustain {
-            Event::Sustain(s)
-        } else {
-            return Err(format!("event at {} does nothing", c.t));
-        };
-        events.push((at(c.t), 1, e));
-        end = end.max(c.t);
-    }
-    events.sort_by_key(|e| (e.0, e.1));
-    let total = at(list.length.unwrap_or(end + args.tail));
-
-    let mut synth = Synth::new(args.sr as f32);
-    synth.set_params_now(&patch.params);
-    let mut out = vec![0.0f32; total as usize];
-    let mut pos = 0u64;
-    let mut next = events.iter().peekable();
-    while pos < total {
-        while let Some((t, _, e)) = next.peek() {
-            if *t > pos {
-                break;
-            }
-            synth.event(*e);
-            next.next();
-        }
-        let stop = next.peek().map_or(total, |e| e.0.min(total));
-        synth.render(&mut out[pos as usize..stop as usize]);
-        pos = stop;
-    }
+    let total = out.len();
 
     let spec =
         |bits, fmt| hound::WavSpec { channels: 1, sample_rate: args.sr, bits_per_sample: bits, sample_format: fmt };
